@@ -5,19 +5,75 @@ pub mod printer;
 pub mod worker;
 
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use tauri::{Manager, State};
 
 pub struct AppState {
     pub db: Arc<Mutex<rusqlite::Connection>>,
-    pub fbr_client: fbr::FbrClient,
-    pub printer: printer::ReceiptPrinter,
+    pub fbr_client: Arc<RwLock<fbr::FbrClient>>,
+    pub printer: Arc<RwLock<printer::ReceiptPrinter>>,
     pub counter: AtomicU64,
 }
 
+fn build_fbr_client_from_db(conn: &rusqlite::Connection) -> fbr::FbrClient {
+    let s = db::get_all_settings(conn).unwrap_or_default();
+    let token = db::get_setting(conn, "fbr_bearer_token")
+        .ok()
+        .flatten()
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| std::env::var("FBR_BEARER_TOKEN").ok())
+        .unwrap_or_default();
+    let pos_id = if !s.fbr_pos_id.trim().is_empty() {
+        s.fbr_pos_id
+    } else {
+        std::env::var("FBR_POS_ID").unwrap_or_else(|_| "POS-001".to_string())
+    };
+    let ntn = if !s.fbr_ntn.trim().is_empty() {
+        s.fbr_ntn
+    } else {
+        std::env::var("FBR_NTN").unwrap_or_else(|_| "1234567-8".to_string())
+    };
+    let base_url = std::env::var("FBR_BASE_URL")
+        .unwrap_or_else(|_| "https://fbr-iris-sandbox.gov.pk".to_string());
+
+    fbr::FbrClient::new(token, pos_id, base_url).with_ntn(ntn)
+}
+
+fn build_printer_from_db(conn: &rusqlite::Connection) -> printer::ReceiptPrinter {
+    let s = db::get_all_settings(conn).unwrap_or_default();
+    let connection = match s.printer_type.as_str() {
+        "network" | "tcp" if !s.printer_ip.trim().is_empty() => printer::PrinterConnection::Network {
+            host: s.printer_ip,
+            port: s.printer_port,
+        },
+        "usb" => printer::PrinterConnection::Usb {
+            vendor_id: 0,
+            product_id: 0,
+        },
+        _ => printer::PrinterConnection::Mock,
+    };
+    printer::ReceiptPrinter::new(connection)
+}
+
+fn reload_runtime_clients(state: &AppState) {
+    if let Ok(conn) = state.db.lock() {
+        let new_fbr = build_fbr_client_from_db(&conn);
+        let new_printer = build_printer_from_db(&conn);
+        if let Ok(mut guard) = state.fbr_client.write() {
+            *guard = new_fbr;
+        }
+        if let Ok(mut guard) = state.printer.write() {
+            *guard = new_printer;
+        }
+    }
+}
+
 #[tauri::command]
-fn open_cash_drawer(state: State<'_, AppState>) -> Result<(), String> {
-    state.printer.open_drawer().map_err(|e| e.to_string())
+async fn open_cash_drawer(state: State<'_, AppState>) -> Result<(), String> {
+    let printer = state.printer.read().map_err(|e| e.to_string())?.clone();
+    tokio::task::spawn_blocking(move || printer.open_drawer().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -70,14 +126,15 @@ async fn process_sale(
                 .map(|s| s.to_string())
         });
 
-    let result = fbr::process_sale_impl(&state.db, &state.fbr_client, counter_val, &sale_json).await?;
+    let fbr_client_snapshot = state.fbr_client.read().map_err(|e| e.to_string())?.clone();
+    let result = fbr::process_sale_impl(&state.db, &fbr_client_snapshot, counter_val, &sale_json).await?;
 
-    // Attempt to print receipt automatically without failing the sale if printing errors
+    // Attempt to print receipt automatically on blocking pool without failing the sale if printing errors
     let db_arc = Arc::clone(&state.db);
     let print_fbr_res: Option<printer::FbrResult> = (&result).into();
 
     if let (Some(fbr_res), Some(ref id)) = (print_fbr_res, parsed_id) {
-        if let Ok(conn) = db_arc.lock() {
+        let print_payload = if let Ok(conn) = db_arc.lock() {
             if let Ok(sale_with_items) = db::get_local_sale_with_items(&conn, id) {
                 let s = db::get_all_settings(&conn).unwrap_or_default();
                 let seller = printer::SellerInfo {
@@ -87,12 +144,26 @@ async fn process_sale(
                     address: s.seller_address,
                     province: s.seller_province,
                 };
-                let _ = state.printer.print_detailed_sale(
-                    &sale_with_items.sale,
-                    &sale_with_items.items,
-                    &fbr_res,
-                    &seller,
-                );
+                Some((sale_with_items, seller))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some((sale_with_items, seller)) = print_payload {
+            let printer_opt = state.printer.read().ok().map(|g| g.clone());
+            if let Some(printer_clone) = printer_opt {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = printer_clone.print_detailed_sale(
+                        &sale_with_items.sale,
+                        &sale_with_items.items,
+                        &fbr_res,
+                        &seller,
+                    );
+                })
+                .await;
             }
         }
     }
@@ -102,7 +173,9 @@ async fn process_sale(
 
 #[tauri::command]
 async fn sync_catalog(state: State<'_, AppState>) -> Result<catalog::CatalogSyncSummary, String> {
-    catalog::sync_catalog_from_api(&state.db, None).await
+    let summary = catalog::sync_catalog_from_api(&state.db, None).await?;
+    reload_runtime_clients(&state);
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -142,30 +215,41 @@ fn get_local_sale_details(
 }
 
 #[tauri::command]
-fn reprint_receipt(state: State<'_, AppState>, sale_id: String) -> Result<(), String> {
-    let conn = state.db.lock().map_err(|e| e.to_string())?;
-    let sale_with_items = db::get_local_sale_with_items(&conn, &sale_id).map_err(|e| e.to_string())?;
-    let s = db::get_all_settings(&conn).unwrap_or_default();
-    let seller = printer::SellerInfo {
-        name: s.seller_name,
-        ntn: s.fbr_ntn,
-        strn: s.fbr_strn,
-        address: s.seller_address,
-        province: s.seller_province,
+async fn reprint_receipt(state: State<'_, AppState>, sale_id: String) -> Result<(), String> {
+    let (sale_with_items, seller, fbr_res) = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        let sale_with_items = db::get_local_sale_with_items(&conn, &sale_id).map_err(|e| e.to_string())?;
+        let s = db::get_all_settings(&conn).unwrap_or_default();
+        let seller = printer::SellerInfo {
+            name: s.seller_name,
+            ntn: s.fbr_ntn,
+            strn: s.fbr_strn,
+            address: s.seller_address,
+            province: s.seller_province,
+        };
+
+        let fbr_res = if let Some(ref usin) = sale_with_items.sale.fbr_usin {
+            printer::FbrResult::Submitted { usin: usin.clone() }
+        } else {
+            let provisional_ref = sale_with_items
+                .sale
+                .provisional_ref
+                .clone()
+                .unwrap_or_else(|| format!("PROV-{}-{}", s.fbr_pos_id, sale_with_items.sale.sale_number));
+            printer::FbrResult::Offline { provisional_ref }
+        };
+
+        (sale_with_items, seller, fbr_res)
     };
 
-    let fbr_res = if let Some(ref usin) = sale_with_items.sale.fbr_usin {
-        printer::FbrResult::Submitted { usin: usin.clone() }
-    } else {
-        printer::FbrResult::Offline {
-            provisional_ref: format!("PROV-{}-{}", s.fbr_pos_id, sale_with_items.sale.sale_number),
-        }
-    };
-
-    state
-        .printer
-        .print_detailed_sale(&sale_with_items.sale, &sale_with_items.items, &fbr_res, &seller)
-        .map_err(|e| e.to_string())
+    let printer = state.printer.read().map_err(|e| e.to_string())?.clone();
+    tokio::task::spawn_blocking(move || {
+        printer
+            .print_detailed_sale(&sale_with_items.sale, &sale_with_items.items, &fbr_res, &seller)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -191,13 +275,20 @@ fn get_settings(state: State<'_, AppState>) -> Result<db::PosSettings, String> {
 
 #[tauri::command]
 fn save_settings(state: State<'_, AppState>, settings: db::PosSettings) -> Result<(), String> {
-    let conn = state.db.lock().map_err(|e| e.to_string())?;
-    db::save_all_settings(&conn, &settings).map_err(|e| e.to_string())
+    {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        db::save_all_settings(&conn, &settings).map_err(|e| e.to_string())?;
+    }
+    reload_runtime_clients(&state);
+    Ok(())
 }
 
 #[tauri::command]
-fn test_printer(state: State<'_, AppState>) -> Result<(), String> {
-    state.printer.test_print().map_err(|e| e.to_string())
+async fn test_printer(state: State<'_, AppState>) -> Result<(), String> {
+    let printer = state.printer.read().map_err(|e| e.to_string())?.clone();
+    tokio::task::spawn_blocking(move || printer.test_print().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -232,22 +323,16 @@ pub fn run() {
                 worker::start_outbox_worker(worker_db, base_url).await;
             });
 
-            // 4. Initialize FBR client from environment/config
-            let fbr_bearer_token = std::env::var("FBR_BEARER_TOKEN").unwrap_or_default();
-            let fbr_pos_id = std::env::var("FBR_POS_ID").unwrap_or_else(|_| "POS-001".to_string());
-            let fbr_base_url = std::env::var("FBR_BASE_URL")
-                .unwrap_or_else(|_| "https://fbr-iris-sandbox.gov.pk".to_string());
-            let fbr_ntn = std::env::var("FBR_NTN").unwrap_or_else(|_| "1234567-8".to_string());
-
-            let fbr_client = fbr::FbrClient::new(fbr_bearer_token, fbr_pos_id, fbr_base_url)
-                .with_ntn(fbr_ntn);
-
-            let printer = printer::ReceiptPrinter::new(printer::PrinterConnection::Mock);
+            // 4. Initialize FBR client & printer from SQLite settings (falling back to env)
+            let (fbr_client, printer) = {
+                let conn = db_arc.lock().map_err(|e| e.to_string())?;
+                (build_fbr_client_from_db(&conn), build_printer_from_db(&conn))
+            };
 
             app.manage(AppState {
                 db: db_arc,
-                fbr_client,
-                printer,
+                fbr_client: Arc::new(RwLock::new(fbr_client)),
+                printer: Arc::new(RwLock::new(printer)),
                 counter: AtomicU64::new(1),
             });
 

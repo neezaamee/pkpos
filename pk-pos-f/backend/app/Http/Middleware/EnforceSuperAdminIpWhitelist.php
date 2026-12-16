@@ -45,7 +45,8 @@ class EnforceSuperAdminIpWhitelist
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            Log::warning("SuperAdmin IP Whitelist check bypassed: " . $e->getMessage());
+            Log::error("SuperAdmin IP Whitelist check failed (failing closed): " . $e->getMessage());
+            abort(403, 'Access Restricted: Unable to verify Super Admin IP authorization.');
         }
 
         return $next($request);

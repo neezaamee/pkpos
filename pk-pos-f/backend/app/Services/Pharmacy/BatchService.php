@@ -113,10 +113,13 @@ class BatchService
     public function deductBatchStock(ProductBatch $batch, float $qty): void
     {
         DB::transaction(function () use ($batch, $qty) {
-            $batch->refresh();
-            $newQty = max(0, $batch->quantity_on_hand - $qty);
-            $batch->quantity_on_hand = $newQty;
-            $batch->save();
+            $locked = ProductBatch::withoutGlobalScopes()
+                ->where('id', $batch->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $locked->quantity_on_hand = max(0, $locked->quantity_on_hand - $qty);
+            $locked->save();
+            $batch->quantity_on_hand = $locked->quantity_on_hand;
         });
     }
 
@@ -126,12 +129,17 @@ class BatchService
     public function restockBatchStock(ProductBatch $batch, float $qty): void
     {
         DB::transaction(function () use ($batch, $qty) {
-            $batch->refresh();
-            $batch->quantity_on_hand += $qty;
-            if ($batch->status === 'expired' && !$batch->isExpired()) {
-                $batch->status = 'active';
+            $locked = ProductBatch::withoutGlobalScopes()
+                ->where('id', $batch->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $locked->quantity_on_hand += $qty;
+            if ($locked->status === 'expired' && ! $locked->isExpired()) {
+                $locked->status = 'active';
             }
-            $batch->save();
+            $locked->save();
+            $batch->quantity_on_hand = $locked->quantity_on_hand;
+            $batch->status = $locked->status;
         });
     }
 

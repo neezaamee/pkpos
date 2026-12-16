@@ -161,10 +161,13 @@ class CreateSaleAction
                             'sale',
                             $sale->id,
                             "POS Sale #{$sale->sale_number}" . ($batch ? " (Batch: {$batch->batch_number})" : ''),
-                            $userId
+                            $resolvedUserId
                         );
+                    } catch (\App\Exceptions\InsufficientStockException $e) {
+                        throw $e;
                     } catch (\Exception $e) {
-                        \Illuminate\Support\Facades\Log::warning("Stock movement skipped for item {$item['product_id']}: " . $e->getMessage());
+                        \Illuminate\Support\Facades\Log::error("Stock movement failed for item {$item['product_id']}: " . $e->getMessage());
+                        throw $e;
                     }
                 }
             }
@@ -194,11 +197,12 @@ class CreateSaleAction
                 ]);
             }
 
-            // Record sale in active register session if one exists
+            // Record sale in active register session if one exists (locked for update)
             $activeSession = RegisterSession::where('tenant_id', $sale->tenant_id)
                 ->where('location_id', $sale->location_id)
                 ->where('status', 'open')
                 ->latest('opened_at')
+                ->lockForUpdate()
                 ->first();
 
             if ($activeSession) {

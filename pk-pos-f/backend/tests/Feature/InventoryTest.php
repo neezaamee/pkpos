@@ -88,7 +88,7 @@ test('stock service: recordMovement with negative delta decreases stock_levels',
         -15
     );
 
-    expect($movement->quantity_delta)->toBe(-15);
+    expect((float) $movement->quantity_delta)->toBe(-15.0);
     expect($movement->movement_type)->toBe('sale');
     expect($this->stockService->getCurrentStock($this->tenantA, $this->productA->id, $this->locationA->id))->toBe(35);
 });
@@ -174,7 +174,7 @@ test('stock service: movement is appended to stock_movements even when stock goe
     );
 
     expect($movement)->not->toBeNull();
-    expect($movement->quantity_delta)->toBe(-8);
+    expect((float) $movement->quantity_delta)->toBe(-8.0);
 
     $stock = $this->stockService->getCurrentStock($this->tenantA, $this->productA->id, $this->locationA->id);
     expect($stock)->toBe(-3);
@@ -227,9 +227,9 @@ test('sales sync: a sale with 2 items creates 2 stock_movements with negative de
     $movements = StockMovement::where('reference_id', $saleId)->get();
     expect($movements)->toHaveCount(2);
 
-    $deltas = $movements->pluck('quantity_delta')->all();
-    expect($deltas)->toContain(-2);
-    expect($deltas)->toContain(-3);
+    $deltas = $movements->pluck('quantity_delta')->map(fn ($v) => (float) $v)->all();
+    expect($deltas)->toContain(-2.0);
+    expect($deltas)->toContain(-3.0);
 
     // Verify stock levels decremented
     expect($this->stockService->getCurrentStock($this->tenantA, $this->productA->id, $this->locationA->id))->toBe(48);

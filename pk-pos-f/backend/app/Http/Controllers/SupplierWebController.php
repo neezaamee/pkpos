@@ -24,11 +24,11 @@ class SupplierWebController extends Controller
         if (! empty($q)) {
             $term = trim($q);
             $query->where(function ($sub) use ($term) {
-                $sub->where('name', 'ilike', "%{$term}%")
+                $sub->whereLike('name', "%{$term}%")
                     ->orWhere('phone', 'like', "%{$term}%")
-                    ->orWhere('contact_person', 'ilike', "%{$term}%")
+                    ->orWhereLike('contact_person', "%{$term}%")
                     ->orWhere('ntn', 'like', "%{$term}%")
-                    ->orWhere('city', 'ilike', "%{$term}%");
+                    ->orWhereLike('city', "%{$term}%");
             });
         }
 

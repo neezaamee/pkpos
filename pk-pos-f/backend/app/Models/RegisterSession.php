@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class RegisterSession extends Model
 {
@@ -115,71 +116,77 @@ class RegisterSession extends Model
      */
     public function recordSale(Sale $sale): void
     {
-        $this->sales_count += 1;
-        $this->gross_sales_minor += $sale->total_minor;
-        $this->tax_collected_minor += $sale->tax_minor;
+        DB::transaction(function () use ($sale) {
+            $locked = static::withoutGlobalScopes()
+                ->where('id', $this->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $cashAmount = 0;
-        $payments = $sale->payments()->get();
+            $locked->sales_count += 1;
+            $locked->gross_sales_minor += $sale->total_minor;
+            $locked->tax_collected_minor += $sale->tax_minor;
 
-        if ($sale->isSplitPayment() || $payments->isNotEmpty()) {
-            foreach ($payments as $payment) {
-                switch ($payment->payment_method) {
+            $cashAmount = 0;
+            $payments = $sale->payments()->get();
+
+            if ($sale->isSplitPayment() || $payments->isNotEmpty()) {
+                foreach ($payments as $payment) {
+                    switch ($payment->payment_method) {
+                        case 'cash':
+                            $locked->cash_sales_minor += $payment->amount_minor;
+                            $cashAmount += $payment->amount_minor;
+                            break;
+                        case 'card':
+                            $locked->card_sales_minor += $payment->amount_minor;
+                            break;
+                        case 'raast':
+                            $locked->raast_sales_minor += $payment->amount_minor;
+                            break;
+                        case 'wallet':
+                            $locked->wallet_sales_minor += $payment->amount_minor;
+                            break;
+                    }
+                }
+            } else {
+                switch ($sale->payment_method) {
                     case 'cash':
-                        $this->cash_sales_minor += $payment->amount_minor;
-                        $cashAmount += $payment->amount_minor;
+                        $locked->cash_sales_minor += $sale->total_minor;
+                        $cashAmount = $sale->total_minor;
                         break;
                     case 'card':
-                        $this->card_sales_minor += $payment->amount_minor;
+                        $locked->card_sales_minor += $sale->total_minor;
                         break;
                     case 'raast':
-                        $this->raast_sales_minor += $payment->amount_minor;
+                        $locked->raast_sales_minor += $sale->total_minor;
                         break;
                     case 'wallet':
-                        $this->wallet_sales_minor += $payment->amount_minor;
+                        $locked->wallet_sales_minor += $sale->total_minor;
                         break;
-                    // Note: credit (Khata) and cheque do not increment POS cash drawer or digital card balances
+                    case 'credit':
+                        break;
+                    default:
+                        $locked->cash_sales_minor += $sale->total_minor;
+                        $cashAmount = $sale->total_minor;
+                        break;
                 }
             }
-        } else {
-            switch ($sale->payment_method) {
-                case 'cash':
-                    $this->cash_sales_minor += $sale->total_minor;
-                    $cashAmount = $sale->total_minor;
-                    break;
-                case 'card':
-                    $this->card_sales_minor += $sale->total_minor;
-                    break;
-                case 'raast':
-                    $this->raast_sales_minor += $sale->total_minor;
-                    break;
-                case 'wallet':
-                    $this->wallet_sales_minor += $sale->total_minor;
-                    break;
-                case 'credit':
-                    // Customer Khata credit does not increment register cash
-                    break;
-                default:
-                    $this->cash_sales_minor += $sale->total_minor;
-                    $cashAmount = $sale->total_minor;
-                    break;
+
+            $locked->recalculateExpectedCash();
+            $locked->save();
+            $this->setRawAttributes($locked->getAttributes(), true);
+
+            if ($cashAmount > 0) {
+                $locked->transactions()->create([
+                    'tenant_id' => $locked->tenant_id,
+                    'user_id' => $sale->user_id,
+                    'sale_id' => $sale->id,
+                    'type' => 'sale',
+                    'amount_minor' => $cashAmount,
+                    'balance_after_minor' => $locked->expected_cash_minor,
+                    'reason' => 'Sale #' . $sale->sale_number . ($sale->isSplitPayment() ? ' (Cash portion)' : ''),
+                ]);
             }
-        }
-
-        $this->recalculateExpectedCash();
-        $this->save();
-
-        if ($cashAmount > 0) {
-            $this->transactions()->create([
-                'tenant_id' => $this->tenant_id,
-                'user_id' => $sale->user_id,
-                'sale_id' => $sale->id,
-                'type' => 'sale',
-                'amount_minor' => $cashAmount,
-                'balance_after_minor' => $this->expected_cash_minor,
-                'reason' => 'Sale #' . $sale->sale_number . ($sale->isSplitPayment() ? ' (Cash portion)' : ''),
-            ]);
-        }
+        });
     }
 
     /**
@@ -187,31 +194,39 @@ class RegisterSession extends Model
      */
     public function recordCashMovement(string $type, int $amountMinor, User|string|null $user = null, ?string $reason = null, ?string $authorizedByUserId = null): CashDrawerTransaction
     {
-        $userId = $user instanceof User ? $user->id : ($user ?? $this->user_id);
+        return DB::transaction(function () use ($type, $amountMinor, $user, $reason, $authorizedByUserId) {
+            $locked = static::withoutGlobalScopes()
+                ->where('id', $this->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        if ($type === 'cash_in') {
-            $this->cash_in_minor += $amountMinor;
-        } elseif ($type === 'cash_drop') {
-            $this->cash_drop_minor += $amountMinor;
-        } elseif ($type === 'payout' || $type === 'payout_expense') {
-            $this->payout_minor += $amountMinor;
-        } elseif ($type === 'refund') {
-            $this->refund_cash_minor += $amountMinor;
-            $this->refunds_count += 1;
-        }
+            $userId = $user instanceof User ? $user->id : ($user ?? $locked->user_id);
 
-        $this->recalculateExpectedCash();
-        $this->save();
+            if ($type === 'cash_in') {
+                $locked->cash_in_minor += $amountMinor;
+            } elseif ($type === 'cash_drop') {
+                $locked->cash_drop_minor += $amountMinor;
+            } elseif ($type === 'payout' || $type === 'payout_expense') {
+                $locked->payout_minor += $amountMinor;
+            } elseif ($type === 'refund') {
+                $locked->refund_cash_minor += $amountMinor;
+                $locked->refunds_count += 1;
+            }
 
-        return $this->transactions()->create([
-            'tenant_id' => $this->tenant_id,
-            'user_id' => $userId,
-            'authorized_by_user_id' => $authorizedByUserId,
-            'type' => $type === 'payout' ? 'payout_expense' : $type,
-            'amount_minor' => $amountMinor,
-            'balance_after_minor' => $this->expected_cash_minor,
-            'reason' => $reason ?? ucfirst(str_replace('_', ' ', $type)),
-        ]);
+            $locked->recalculateExpectedCash();
+            $locked->save();
+            $this->setRawAttributes($locked->getAttributes(), true);
+
+            return $locked->transactions()->create([
+                'tenant_id' => $locked->tenant_id,
+                'user_id' => $userId,
+                'authorized_by_user_id' => $authorizedByUserId,
+                'type' => $type === 'payout' ? 'payout_expense' : $type,
+                'amount_minor' => $amountMinor,
+                'balance_after_minor' => $locked->expected_cash_minor,
+                'reason' => $reason ?? ucfirst(str_replace('_', ' ', $type)),
+            ]);
+        });
     }
 
     /**

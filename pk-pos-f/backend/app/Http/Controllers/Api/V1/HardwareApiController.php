@@ -149,8 +149,8 @@ class HardwareApiController extends Controller
         $tenantId = $request->user()->tenant_id;
 
         $validated = $request->validate([
-            'sale_id' => ['required', 'uuid', 'exists:sales,id'],
-            'contractor_project_id' => ['nullable', 'uuid', 'exists:contractor_projects,id'],
+            'sale_id' => ['required', 'uuid', \Illuminate\Validation\Rule::exists('sales', 'id')->where('tenant_id', $tenantId)],
+            'contractor_project_id' => ['nullable', 'uuid', \Illuminate\Validation\Rule::exists('contractor_projects', 'id')->where('tenant_id', $tenantId)],
             'vehicle_number' => ['nullable', 'string', 'max:50'],
             'vehicle_type' => ['nullable', 'string', 'max:50'],
             'driver_name' => ['nullable', 'string', 'max:100'],

@@ -277,7 +277,7 @@ export interface PosSettings {
   api_base_url: string;
   api_token?: string;
   fbr_pos_id: string;
-  fbr_bearer_token: string;
+  fbr_configured?: boolean;
   fbr_ntn: string;
   fbr_strn: string;
   seller_name: string;

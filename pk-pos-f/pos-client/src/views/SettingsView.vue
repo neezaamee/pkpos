@@ -11,6 +11,7 @@ import {
   resetOutbox,
   getPendingOutboxCount,
   pairTerminal,
+  clearCachedProducts,
   clearLocalSales,
   checkTerminalVersion,
   APP_VERSION,
@@ -21,7 +22,7 @@ import {
 const settings = ref<PosSettings>({
   api_base_url: 'https://01pos.01output.com/api/v1',
   fbr_pos_id: 'POS-001',
-  fbr_bearer_token: '',
+  fbr_configured: false,
   fbr_ntn: '1234567-8',
   fbr_strn: '12-34-5678-001-99',
   seller_name: 'Metro Cash & Carry',
@@ -128,9 +129,7 @@ async function handleForceFullSync() {
   isSyncing.value = true;
   syncFeedback.value = null;
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      localStorage.setItem('pk_pos_cached_products', JSON.stringify([]));
-    }
+    await clearCachedProducts();
     const res = await syncCatalog();
     syncFeedback.value = 'Full cache refresh: ' + res.message;
     await loadSettingsData();
@@ -416,12 +415,12 @@ onMounted(() => {
         <div class="form-group">
           <label class="form-label">FBR IRIS Bearer Token</label>
           <input
-            type="password"
-            :value="settings.fbr_bearer_token ? '••••••••••••••••••••••••' : '(Not configured)'"
+            type="text"
+            :value="settings.fbr_configured ? 'Configured (Secured in Rust/SQLite)' : 'Not configured'"
             class="form-input read-only"
             readonly
           />
-          <span class="field-hint">Token is secured and managed by the Rust backend / central server.</span>
+          <span class="field-hint">Token is secured and managed exclusively by the Rust backend / central server.</span>
         </div>
 
         <div class="card-actions">

@@ -8,6 +8,7 @@ import {
   closeRegisterShift,
   getActiveCashier,
   getActiveShift,
+  getPrimaryLocationId,
 } from '../services/posService';
 import type { CashierUser, ShiftReportSummary } from '../types/pos';
 
@@ -121,16 +122,16 @@ async function submitPin() {
 
 async function handleOpenShift() {
   isSubmitting.value = true;
+  pinError.value = '';
   try {
     const floatMinor = Math.round(openingFloatRupees.value * 100);
-    // Use stored location id or fallback
-    const locId = '9d6b2c28-9844-4822-a5ec-9a60e1d00001';
+    const locId = await getPrimaryLocationId();
     await openRegisterShift(locId, floatMinor, openNotes.value);
     await refreshShiftStatus();
     emit('shift-updated');
     emit('close');
   } catch (err: any) {
-    alert(err?.message || 'Failed to open shift.');
+    pinError.value = err?.message || 'Failed to open shift.';
   } finally {
     isSubmitting.value = false;
   }

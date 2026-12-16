@@ -25,7 +25,7 @@ class CustomerWebController extends Controller
             $term = trim($q);
             $query->where(function ($sub) use ($term) {
                 $sub->where('phone', 'like', "%{$term}%")
-                    ->orWhere('name', 'ilike', "%{$term}%")
+                    ->orWhereLike('name', "%{$term}%")
                     ->orWhere('cnic', 'like', "%{$term}%");
             });
         }

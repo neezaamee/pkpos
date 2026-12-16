@@ -35,11 +35,11 @@ class BatchWebController extends Controller
 
         if ($search) {
             $query->where(function ($q) use ($search) {
-                $q->where('batch_number', 'ilike', "%{$search}%")
+                $q->whereLike('batch_number', "%{$search}%")
                     ->orWhereHas('product', function ($pq) use ($search) {
-                        $pq->where('name', 'ilike', "%{$search}%")
-                            ->orWhere('generic_name', 'ilike', "%{$search}%")
-                            ->orWhere('drap_registration_number', 'ilike', "%{$search}%");
+                        $pq->whereLike('name', "%{$search}%")
+                            ->orWhereLike('generic_name', "%{$search}%")
+                            ->orWhereLike('drap_registration_number', "%{$search}%");
                     });
             });
         }

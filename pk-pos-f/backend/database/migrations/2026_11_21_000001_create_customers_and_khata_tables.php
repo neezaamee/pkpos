@@ -71,10 +71,12 @@ return new class extends Migration
             $table->foreignUuid('customer_id')->nullable()->after('tenant_id')->constrained('customers')->nullOnDelete();
         });
 
-        // If PostgreSQL, drop check constraint on payment_method to allow 'credit'
+        // Allow extended payment methods ('credit', 'split', etc.) across PostgreSQL and MySQL
         if (DB::getDriverName() === 'pgsql') {
             DB::statement('ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_payment_method_check');
             DB::statement('ALTER TABLE sales ALTER COLUMN payment_method TYPE VARCHAR(50)');
+        } elseif (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+            DB::statement('ALTER TABLE sales MODIFY COLUMN payment_method VARCHAR(50) NOT NULL');
         }
     }
 

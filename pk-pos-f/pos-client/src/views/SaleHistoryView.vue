@@ -146,7 +146,7 @@ onMounted(() => {
                 class="status-badge"
                 :class="{
                   submitted: s.fbr_status === 'submitted',
-                  offline: s.fbr_status === 'offline',
+                  offline: s.fbr_status === 'offline' || s.fbr_status === 'provisional',
                   failed: s.fbr_status === 'failed' || s.fbr_status === 'rejected',
                 }"
               >

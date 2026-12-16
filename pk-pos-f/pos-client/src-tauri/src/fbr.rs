@@ -1,4 +1,4 @@
-use crate::db::{self, LocalSale};
+use crate::db::{self, LocalSale, LocalSaleItem};
 use chrono::Utc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -69,20 +69,41 @@ impl FbrClient {
     }
 
     /// Submits invoice to FBR IRIS.
-    pub async fn submit_invoice(&self, sale: &LocalSale) -> Result<FbrResponse, FbrError> {
+    pub async fn submit_invoice(
+        &self,
+        sale: &LocalSale,
+        items: &[LocalSaleItem],
+    ) -> Result<FbrResponse, FbrError> {
         let url = if self.base_url.ends_with("/invoice") {
             self.base_url.clone()
         } else {
             format!("{}/invoice", self.base_url.trim_end_matches('/'))
         };
 
+        let items_json: Vec<serde_json::Value> = items
+            .iter()
+            .map(|it| {
+                serde_json::json!({
+                    "name": it.product_name,
+                    "hs_code": it.hs_code,
+                    "quantity": it.quantity,
+                    "unit_price_minor": it.unit_price_minor,
+                    "tax_rate_basis_points": it.tax_rate_basis_points,
+                    "tax_minor": it.tax_minor,
+                    "total_minor": it.total_minor,
+                })
+            })
+            .collect();
+
         let payload = serde_json::json!({
             "pos_id": self.pos_id,
+            "ntn": self.ntn,
             "invoice_number": sale.sale_number,
             "payment_method": sale.payment_method,
             "subtotal_minor": sale.subtotal_minor,
             "tax_minor": sale.tax_minor,
             "total_minor": sale.total_minor,
+            "items": items_json,
             "created_at": sale.created_at,
         });
 
@@ -107,7 +128,9 @@ impl FbrClient {
                     let usin = json
                         .get("usin")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| FbrError::Transient("FBR response missing USIN".to_string()))?
                         .to_string();
 
                     let qr_payload = json
@@ -165,16 +188,17 @@ pub async fn process_sale_impl(
     monotonic_counter: u64,
     sale_json: &str,
 ) -> Result<ProcessResult, String> {
-    // 1. Insert locally and load LocalSale while holding lock
-    let (sale_id, local_sale) = {
+    // 1. Insert locally and load LocalSale + items while holding lock
+    let (sale_id, local_sale, local_items) = {
         let mut conn = db.lock().map_err(|e| e.to_string())?;
         let sale_id = db::enqueue_sale_tx(&mut conn, sale_json).map_err(|e| e.to_string())?;
         let local_sale = db::get_local_sale_by_id(&conn, &sale_id).map_err(|e| e.to_string())?;
-        (sale_id, local_sale)
+        let local_items = db::get_local_sale_items(&conn, &sale_id).unwrap_or_default();
+        (sale_id, local_sale, local_items)
     };
 
     // 2. Attempt FBR submission without holding database lock
-    let fbr_result = fbr_client.submit_invoice(&local_sale).await;
+    let fbr_result = fbr_client.submit_invoice(&local_sale, &local_items).await;
 
     // 3. Re-acquire lock to update local sale and outbox state
     let conn = db.lock().map_err(|e| e.to_string())?;
@@ -199,6 +223,7 @@ pub async fn process_sale_impl(
                 &date,
                 monotonic_counter,
             );
+            let _ = db::update_sale_provisional_ref(&conn, &sale_id, &provisional_ref);
 
             Ok(ProcessResult::Offline { provisional_ref })
         }

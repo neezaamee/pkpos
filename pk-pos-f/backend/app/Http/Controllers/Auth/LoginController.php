@@ -68,10 +68,29 @@ class LoginController extends Controller
             ]);
         }
 
+        // Enforce 2FA challenge if configured on the account
+        if ($user->hasTwoFactorEnabled()) {
+            $code = (string) $request->input('two_factor_code', '');
+            if ($code === '' || ! $user->verifyTwoFactorCode($code)) {
+                Auth::guard('web')->logout();
+
+                throw ValidationException::withMessages([
+                    'two_factor_code' => $code === ''
+                        ? __('Enter your 6-digit authenticator or recovery code to sign in.')
+                        : __('The provided two-factor authentication code is invalid.'),
+                ]);
+            }
+        }
+
         $request->session()->regenerate();
 
         if ($user->super_admin) {
             $request->session()->forget('url.intended');
+            if ($user->two_factor_enforced && ! $user->hasTwoFactorEnabled()) {
+                return redirect()->route('superadmin.security.index')
+                    ->with('error', 'Two-factor authentication is mandatory for your account. Please complete setup.');
+            }
+
             return redirect()->route('superadmin.dashboard');
         }
 

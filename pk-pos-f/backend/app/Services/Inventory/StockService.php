@@ -26,7 +26,8 @@ class StockService
         ?string $referenceType = null,
         ?string $referenceId = null,
         ?string $note = null,
-        ?string $createdBy = null
+        ?string $createdBy = null,
+        ?string $id = null
     ): StockMovement {
         return DB::transaction(function () use (
             $tenant,
@@ -37,7 +38,8 @@ class StockService
             $referenceType,
             $referenceId,
             $note,
-            $createdBy
+            $createdBy,
+            $id
         ) {
             // Ensure stock level row exists, then query with exclusive row lock
             StockLevel::withoutGlobalScopes()->firstOrCreate(
@@ -86,7 +88,7 @@ class StockService
             $level->save();
 
             // Insert append-only movement truth
-            return StockMovement::create([
+            $attributes = [
                 'tenant_id' => $tenant->id,
                 'product_id' => $productId,
                 'location_id' => $locationId,
@@ -96,7 +98,13 @@ class StockService
                 'reference_id' => $referenceId,
                 'note' => $note,
                 'created_by' => $createdBy,
-            ]);
+            ];
+
+            if ($id !== null) {
+                $attributes['id'] = $id;
+            }
+
+            return StockMovement::create($attributes);
         });
     }
 

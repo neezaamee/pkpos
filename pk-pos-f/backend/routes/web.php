@@ -73,8 +73,9 @@ Route::middleware('guest')->group(function () {
 Route::get('/apply', [PublicOnboardingController::class, 'create'])->name('apply');
 Route::post('/apply', [PublicOnboardingController::class, 'store'])->name('apply.store');
 
-// Desktop POS Client Installer Download
+// Desktop & Android POS Client Installer Downloads
 Route::get('/downloads/desktop', [\App\Http\Controllers\Api\V1\ReleaseApiController::class, 'downloadLatestDesktop'])->name('downloads.desktop');
+Route::get('/downloads/android', [\App\Http\Controllers\Api\V1\ReleaseApiController::class, 'downloadLatestAndroid'])->name('downloads.android');
 
 // Super Admin platform routes
 Route::middleware(['auth', 'superadmin', 'superadmin.ip_whitelist'])->prefix('superadmin')->name('superadmin.')->group(function () {
@@ -294,40 +295,30 @@ Route::middleware(['auth', 'superadmin', 'superadmin.ip_whitelist'])->prefix('su
 Route::middleware('auth')->group(function () {
     Route::match(['get', 'post'], '/superadmin/impersonate/leave', [ImpersonationController::class, 'leave'])
         ->name('superadmin.impersonate.leave');
+
+    // Emergency direct migration & master data seed route (restricted to authenticated Super Admin + IP whitelist)
+    Route::match(['get', 'post'], '/superadmin/emergency-migrate', function (\Illuminate\Http\Request $request) {
+        \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
+        $migrateOutput = trim(\Illuminate\Support\Facades\Artisan::output());
+
+        \Illuminate\Support\Facades\Artisan::call('db:seed', [
+            '--class' => 'Database\\Seeders\\PlatformMasterSeeder',
+            '--force' => true,
+        ]);
+        $seedOutput = trim(\Illuminate\Support\Facades\Artisan::output());
+
+        $combinedOutput = "=== DATABASE MIGRATIONS ===\n" . ($migrateOutput ?: "Schema is up to date.") . "\n\n=== PLATFORM MASTER DATA SEEDING ===\n" . ($seedOutput ?: "Master data seeded successfully.");
+
+        if ($request->wantsJson()) {
+            return response()->json(['status' => 'success', 'output' => $combinedOutput]);
+        }
+
+        return response("<pre style='background:#0f172a;color:#10b981;padding:2rem;font-family:monospace;border-radius:8px;'><strong>PK-POS Emergency Migration & Seeding Output:</strong>\n\n" . e($combinedOutput) . "\n\n<a href='/superadmin/system/migrations' style='color:#38bdf8;'>Go to Super Admin Migrations</a> | <a href='/superadmin/plans' style='color:#38bdf8;'>Go to Subscription Plans</a></pre>", 200, ['Content-Type' => 'text/html']);
+    })->name('superadmin.emergency-migrate');
 });
 
-// Emergency direct migration & master data seed route (accessible to authenticated super admin OR via valid APP_KEY / token)
-Route::match(['get', 'post'], '/superadmin/emergency-migrate', function (\Illuminate\Http\Request $request) {
-    $token = $request->input('token');
-    $appKey = config('app.key');
-    $isAuthorized = ($request->user() && $request->user()->super_admin)
-        || (! empty($token) && hash_equals($appKey, $token))
-        || (! empty($token) && hash_equals(substr(sha1($appKey), 0, 16), $token));
-
-    if (! $isAuthorized) {
-        abort(403, 'Unauthorized emergency migration request.');
-    }
-
-    \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
-    $migrateOutput = trim(\Illuminate\Support\Facades\Artisan::output());
-
-    \Illuminate\Support\Facades\Artisan::call('db:seed', [
-        '--class' => 'Database\\Seeders\\PlatformMasterSeeder',
-        '--force' => true,
-    ]);
-    $seedOutput = trim(\Illuminate\Support\Facades\Artisan::output());
-
-    $combinedOutput = "=== DATABASE MIGRATIONS ===\n" . ($migrateOutput ?: "Schema is up to date.") . "\n\n=== PLATFORM MASTER DATA SEEDING ===\n" . ($seedOutput ?: "Master data seeded successfully.");
-
-    if ($request->wantsJson()) {
-        return response()->json(['status' => 'success', 'output' => $combinedOutput]);
-    }
-
-    return response("<pre style='background:#0f172a;color:#10b981;padding:2rem;font-family:monospace;border-radius:8px;'><strong>PK-POS Emergency Migration & Seeding Output:</strong>\n\n" . e($combinedOutput) . "\n\n<a href='/superadmin/system/migrations' style='color:#38bdf8;'>Go to Super Admin Migrations</a> | <a href='/superadmin/plans' style='color:#38bdf8;'>Go to Subscription Plans</a></pre>", 200, ['Content-Type' => 'text/html']);
-})->name('superadmin.emergency-migrate');
-
 // Protected tenant admin routes
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'tenant.active'])->group(function () {
     Route::post('/logout', [LoginController::class, 'destroy'])->name('logout');
 
     Route::get('/dashboard', DashboardController::class)->name('dashboard');

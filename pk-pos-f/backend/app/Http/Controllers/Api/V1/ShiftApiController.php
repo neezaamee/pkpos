@@ -8,6 +8,8 @@ use App\Models\RegisterSession;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class ShiftApiController extends Controller
 {
@@ -147,55 +149,65 @@ class ShiftApiController extends Controller
      */
     public function openShift(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $tenantId = $user->tenant_id;
+
         $validated = $request->validate([
-            'location_id' => ['required', 'uuid', 'exists:locations,id'],
-            'terminal_id' => ['nullable', 'uuid', 'exists:pos_terminals,id'],
+            'location_id' => ['required', 'uuid', Rule::exists('locations', 'id')->where('tenant_id', $tenantId)],
+            'terminal_id' => ['nullable', 'uuid', Rule::exists('pos_terminals', 'id')->where('tenant_id', $tenantId)],
             'opening_float_minor' => ['required', 'integer', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $user = $request->user();
+        $result = DB::transaction(function () use ($user, $tenantId, $validated) {
+            // Check if an open shift already exists for this terminal/location with row lock
+            $existing = RegisterSession::where('tenant_id', $tenantId)
+                ->where('status', 'open')
+                ->when($validated['terminal_id'] ?? null, fn($q, $tid) => $q->where('terminal_id', $tid))
+                ->when(! ($validated['terminal_id'] ?? null), fn($q) => $q->where('location_id', $validated['location_id']))
+                ->lockForUpdate()
+                ->first();
 
-        // Check if an open shift already exists for this terminal/location
-        $existing = RegisterSession::where('tenant_id', $user->tenant_id)
-            ->where('status', 'open')
-            ->when($validated['terminal_id'] ?? null, fn($q, $tid) => $q->where('terminal_id', $tid))
-            ->when(! ($validated['terminal_id'] ?? null), fn($q) => $q->where('location_id', $validated['location_id']))
-            ->first();
+            if ($existing) {
+                return ['existing' => $existing];
+            }
 
-        if ($existing) {
+            $session = RegisterSession::create([
+                'tenant_id' => $tenantId,
+                'location_id' => $validated['location_id'],
+                'terminal_id' => $validated['terminal_id'] ?? null,
+                'user_id' => $user->id,
+                'status' => 'open',
+                'opened_at' => now(),
+                'opening_float_minor' => $validated['opening_float_minor'],
+                'expected_cash_minor' => $validated['opening_float_minor'],
+                'notes' => $validated['notes'] ?? null,
+            ]);
+
+            // Record opening float transaction in cash drawer ledger
+            CashDrawerTransaction::create([
+                'tenant_id' => $tenantId,
+                'register_session_id' => $session->id,
+                'user_id' => $user->id,
+                'type' => 'opening_float',
+                'amount_minor' => $validated['opening_float_minor'],
+                'balance_after_minor' => $validated['opening_float_minor'],
+                'reason' => 'Starting Register Opening Float',
+            ]);
+
+            return ['session' => $session];
+        });
+
+        if (isset($result['existing'])) {
             return response()->json([
                 'message' => 'An active shift is already open for this terminal. Please close the active shift first.',
-                'session' => $existing,
+                'session' => $result['existing'],
             ], 422);
         }
 
-        $session = RegisterSession::create([
-            'tenant_id' => $user->tenant_id,
-            'location_id' => $validated['location_id'],
-            'terminal_id' => $validated['terminal_id'] ?? null,
-            'user_id' => $user->id,
-            'status' => 'open',
-            'opened_at' => now(),
-            'opening_float_minor' => $validated['opening_float_minor'],
-            'expected_cash_minor' => $validated['opening_float_minor'],
-            'notes' => $validated['notes'] ?? null,
-        ]);
-
-        // Record opening float transaction in cash drawer ledger
-        CashDrawerTransaction::create([
-            'tenant_id' => $user->tenant_id,
-            'register_session_id' => $session->id,
-            'user_id' => $user->id,
-            'type' => 'opening_float',
-            'amount_minor' => $validated['opening_float_minor'],
-            'balance_after_minor' => $validated['opening_float_minor'],
-            'reason' => 'Starting Register Opening Float',
-        ]);
-
         return response()->json([
             'message' => 'Shift opened successfully. Register is now operational.',
-            'session' => $session->load(['user:id,name', 'location:id,name', 'terminal:id,name']),
+            'session' => $result['session']->load(['user:id,name', 'location:id,name', 'terminal:id,name']),
         ], 201);
     }
 
@@ -204,23 +216,20 @@ class ShiftApiController extends Controller
      */
     public function recordCashMovement(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $tenantId = $user->tenant_id;
+
         $validated = $request->validate([
-            'register_session_id' => ['required', 'uuid', 'exists:register_sessions,id'],
+            'register_session_id' => ['required', 'uuid', Rule::exists('register_sessions', 'id')->where('tenant_id', $tenantId)],
             'type' => ['required', 'string', 'in:cash_in,cash_drop,payout_expense'],
             'amount_minor' => ['required', 'integer', 'min:1'],
             'reason' => ['required', 'string', 'max:255'],
             'supervisor_pin' => ['nullable', 'string'],
         ]);
 
-        $user = $request->user();
-        $session = RegisterSession::where('tenant_id', $user->tenant_id)
-            ->where('id', $validated['register_session_id'])
-            ->where('status', 'open')
-            ->firstOrFail();
-
         $authorizedBy = null;
         if (! empty($validated['supervisor_pin'])) {
-            $supervisors = User::where('tenant_id', $user->tenant_id)->get()->filter(fn(User $u) => $u->isPosSupervisor());
+            $supervisors = User::where('tenant_id', $tenantId)->get()->filter(fn(User $u) => $u->isPosSupervisor());
             foreach ($supervisors as $s) {
                 if ($s->verifyPin($validated['supervisor_pin'])) {
                     $authorizedBy = $s;
@@ -232,27 +241,37 @@ class ShiftApiController extends Controller
         $type = $validated['type'];
         $amount = $validated['amount_minor'];
 
-        if ($type === 'cash_in') {
-            $session->cash_in_minor += $amount;
-        } elseif ($type === 'cash_drop') {
-            $session->cash_drop_minor += $amount;
-        } elseif ($type === 'payout_expense') {
-            $session->payout_minor += $amount;
-        }
+        [$session, $transaction] = DB::transaction(function () use ($tenantId, $user, $validated, $authorizedBy, $type, $amount) {
+            $session = RegisterSession::where('tenant_id', $tenantId)
+                ->where('id', $validated['register_session_id'])
+                ->where('status', 'open')
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $session->recalculateExpectedCash();
-        $session->save();
+            if ($type === 'cash_in') {
+                $session->cash_in_minor += $amount;
+            } elseif ($type === 'cash_drop') {
+                $session->cash_drop_minor += $amount;
+            } elseif ($type === 'payout_expense') {
+                $session->payout_minor += $amount;
+            }
 
-        $transaction = CashDrawerTransaction::create([
-            'tenant_id' => $user->tenant_id,
-            'register_session_id' => $session->id,
-            'user_id' => $user->id,
-            'authorized_by_user_id' => $authorizedBy?->id,
-            'type' => $type,
-            'amount_minor' => $amount,
-            'balance_after_minor' => $session->expected_cash_minor,
-            'reason' => $validated['reason'],
-        ]);
+            $session->recalculateExpectedCash();
+            $session->save();
+
+            $transaction = CashDrawerTransaction::create([
+                'tenant_id' => $tenantId,
+                'register_session_id' => $session->id,
+                'user_id' => $user->id,
+                'authorized_by_user_id' => $authorizedBy?->id,
+                'type' => $type,
+                'amount_minor' => $amount,
+                'balance_after_minor' => $session->expected_cash_minor,
+                'reason' => $validated['reason'],
+            ]);
+
+            return [$session, $transaction];
+        });
 
         if ($type === 'payout_expense') {
             try {

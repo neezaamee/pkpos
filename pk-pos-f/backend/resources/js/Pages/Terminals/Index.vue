@@ -23,6 +23,19 @@
           Download Desktop App (.exe)
         </a>
 
+        <a
+          href="/downloads/android"
+          class="btn btn-secondary"
+          style="display: flex; align-items: center; gap: 0.4rem; color: #34d399;"
+          title="Download the compiled Android POS APK"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+            <line x1="12" y1="18" x2="12.01" y2="18"></line>
+          </svg>
+          Download Android (.apk)
+        </a>
+
         <button
           @click="openPairingModal"
           :disabled="!quota.can_add"

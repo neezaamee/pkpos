@@ -216,52 +216,38 @@ class ProductController extends Controller
     {
         $cursor = $request->query('updated_after', $request->query('server_updated_at'));
 
-        $tenant = null;
-        if ($bearer = $request->bearerToken()) {
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($bearer);
-            $tokenable = $token?->tokenable;
-            $tenant = $tokenable instanceof \App\Models\Tenant ? $tokenable : $tokenable?->tenant;
-
-            // Automatically refresh POS terminal heartbeat on sync
-            if ($token && str_starts_with($token->name, 'pos-terminal:')) {
-                $code = substr($token->name, strlen('pos-terminal:'));
-                \App\Models\PosTerminal::withoutGlobalScopes()
-                    ->where('terminal_code', $code)
-                    ->update([
-                        'last_heartbeat_at' => now(),
-                        'last_sync_at' => now(),
-                        'ip_address' => $request->ip(),
-                    ]);
-            }
+        $tenant = $request->user()?->tenant;
+        if (! $tenant) {
+            return response()->json(['message' => 'Tenant context required.'], 403);
         }
-        // If X-Terminal-Code header is present, resolve tenant and refresh heartbeat
-        if ($termCode = $request->header('X-Terminal-Code')) {
-            $terminal = \App\Models\PosTerminal::withoutGlobalScopes()
-                ->where('terminal_code', $termCode)
-                ->first();
 
-            if ($terminal) {
-                $terminal->update([
+        // Refresh POS terminal heartbeat scoped strictly to the authenticated tenant
+        $token = $request->user()?->currentAccessToken();
+        if ($token && str_starts_with($token->name, 'pos-terminal:')) {
+            $code = substr($token->name, strlen('pos-terminal:'));
+            \App\Models\PosTerminal::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->where('terminal_code', $code)
+                ->update([
                     'last_heartbeat_at' => now(),
                     'last_sync_at' => now(),
                     'ip_address' => $request->ip(),
                 ]);
-
-                if ($terminal->tenant) {
-                    $tenant = $terminal->tenant;
-                }
-            }
+        } elseif ($termCode = $request->header('X-Terminal-Code')) {
+            \App\Models\PosTerminal::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->where('terminal_code', $termCode)
+                ->update([
+                    'last_heartbeat_at' => now(),
+                    'last_sync_at' => now(),
+                    'ip_address' => $request->ip(),
+                ]);
         }
-
-        $tenant = $tenant ?? $request->user()?->tenant ?? \App\Models\Tenant::first();
 
         $query = Product::withoutGlobalScopes()
             ->with(['variants', 'uomConversions', 'modifierGroups.options'])
+            ->where('tenant_id', $tenant->id)
             ->where('is_active', true);
-
-        if ($tenant) {
-            $query->where('tenant_id', $tenant->id);
-        }
 
         if ($cursor) {
             $query->where('updated_at', '>', Carbon::parse($cursor));

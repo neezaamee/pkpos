@@ -84,7 +84,7 @@ class RestaurantApiController extends Controller
         $table = RestaurantTable::where('tenant_id', $tenantId)->findOrFail($tableId);
 
         $validated = $request->validate([
-            'sale_id' => ['nullable', 'uuid', 'exists:sales,id'],
+            'sale_id' => ['nullable', 'uuid', \Illuminate\Validation\Rule::exists('sales', 'id')->where('tenant_id', $tenantId)],
             'covers' => ['nullable', 'integer', 'min:1'],
         ]);
 

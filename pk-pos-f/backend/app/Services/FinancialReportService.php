@@ -24,28 +24,25 @@ class FinancialReportService
             ->orderBy('code', 'asc')
             ->get();
 
+        $totalsByAccount = JournalEntryLine::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereHas('journalEntry', function (Builder $q) use ($date) {
+                $q->where('status', 'posted')
+                    ->whereDate('entry_date', '<=', $date);
+            })
+            ->selectRaw('account_id, COALESCE(SUM(debit_minor), 0) as total_debits, COALESCE(SUM(credit_minor), 0) as total_credits')
+            ->groupBy('account_id')
+            ->get()
+            ->keyBy('account_id');
+
         $rows = [];
         $totalDebitsMinor = 0;
         $totalCreditsMinor = 0;
 
         foreach ($accounts as $acc) {
-            $debits = (int) JournalEntryLine::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('account_id', $acc->id)
-                ->whereHas('journalEntry', function (Builder $q) use ($date) {
-                    $q->where('status', 'posted')
-                        ->whereDate('entry_date', '<=', $date);
-                })
-                ->sum('debit_minor');
-
-            $credits = (int) JournalEntryLine::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('account_id', $acc->id)
-                ->whereHas('journalEntry', function (Builder $q) use ($date) {
-                    $q->where('status', 'posted')
-                        ->whereDate('entry_date', '<=', $date);
-                })
-                ->sum('credit_minor');
+            $agg = $totalsByAccount->get($acc->id);
+            $debits = (int) ($agg->total_debits ?? 0);
+            $credits = (int) ($agg->total_credits ?? 0);
 
             // Net balance according to normal balance convention
             if ($acc->isDebitNormal()) {

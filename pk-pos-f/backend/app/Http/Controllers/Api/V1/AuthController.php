@@ -40,6 +40,14 @@ class AuthController extends Controller
             return response()->json(['message' => 'Invalid credentials.'], 401);
         }
 
+        if (! $user->is_active) {
+            return response()->json(['message' => 'Account is deactivated.'], 403);
+        }
+
+        if ($user->tenant_id && $user->tenant?->isSuspended()) {
+            return response()->json(['message' => 'Tenant account is suspended.'], 403);
+        }
+
         $token = $user->createToken('pos-register')->plainTextToken;
 
         return response()->json([

@@ -124,17 +124,31 @@ class DatabaseSeeder extends Seeder
             );
         }
 
-        // Seed Initial Desktop POS Release for Super Admin Release Manager
+        // Seed Initial Desktop & Android POS Releases for Super Admin Release Manager
         Release::create([
-            'version' => '0.1.0',
+            'version' => '0.1.1',
             'release_channel' => 'stable',
             'target_platform' => 'desktop_windows',
             'tauri_target' => 'windows-x86_64',
-            'title' => 'PK-POS Desktop Client v0.1.0 (Initial Fiscal Release)',
-            'summary' => 'Initial offline-first desktop POS client with thermal printing, barcode scanning, and FBR real-time fiscalization.',
-            'changelog_markdown' => "### Highlights\n- Offline-first invoice generation with local SQLite/IndexedDB caching.\n- ESC/POS thermal receipt printer integration (RAW 9100 / USB).\n- Cash drawer kick pulse support.\n- FBR real-time fiscalization and QR verification.\n- Automated terminal pairing via 8-character token.",
-            'download_url' => url('downloads/PK-POS-v0.1.0.exe'),
-            'sha256_checksum' => '3dad4bf543aa1bc9cd2b538e40ede0022c5078e475f4cb3b48bce56f9b1ab529',
+            'title' => 'PK-POS Desktop Client v0.1.1 (Windows)',
+            'summary' => 'Offline-first Windows desktop POS client with thermal printing, barcode scanning, and FBR real-time fiscalization.',
+            'changelog_markdown' => "### Highlights\n- Offline-first invoice generation with local SQLite caching.\n- ESC/POS thermal receipt printer integration (RAW 9100 / USB).\n- Cash drawer kick pulse support.\n- FBR real-time fiscalization and QR verification.\n- Automated terminal pairing via 8-character token.",
+            'download_url' => 'https://github.com/neezaamee/pkpos/releases/download/v0.1.1/PK-POS-v0.1.1.exe',
+            'min_supported_version' => '0.1.0',
+            'is_critical' => false,
+            'is_published' => true,
+            'published_at' => now(),
+        ]);
+
+        Release::create([
+            'version' => '0.1.1',
+            'release_channel' => 'stable',
+            'target_platform' => 'android',
+            'tauri_target' => 'android-aarch64',
+            'title' => 'PK-POS Android Client v0.1.1 (APK)',
+            'summary' => 'Offline-first Android POS client APK with barcode scanning, receipt printing, and FBR fiscalization.',
+            'changelog_markdown' => "### Highlights\n- Universal Android APK build.\n- Offline-first POS checkout and sync outbox.\n- Automated terminal pairing via 8-character token.",
+            'download_url' => 'https://github.com/neezaamee/pkpos/releases/download/v0.1.1/PK-POS-v0.1.1.apk',
             'min_supported_version' => '0.1.0',
             'is_critical' => false,
             'is_published' => true,

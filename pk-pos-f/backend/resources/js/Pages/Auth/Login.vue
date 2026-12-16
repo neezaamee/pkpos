@@ -45,6 +45,23 @@
           </div>
         </div>
 
+        <div v-if="form.errors.two_factor_code" class="form-group">
+          <label class="form-label" for="two_factor_code">Two-Factor Code</label>
+          <input
+            id="two_factor_code"
+            v-model="form.two_factor_code"
+            type="text"
+            class="form-input"
+            :class="{ 'is-invalid': form.errors.two_factor_code }"
+            placeholder="123456 or recovery code"
+            required
+            autocomplete="one-time-code"
+          />
+          <div class="invalid-feedback">
+            {{ form.errors.two_factor_code }}
+          </div>
+        </div>
+
         <div class="form-group" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem;">
           <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--text-secondary); cursor: pointer;">
             <input
@@ -87,12 +104,17 @@ import { useForm } from '@inertiajs/vue3';
 const form = useForm({
   email: '',
   password: '',
+  two_factor_code: '',
   remember: false,
 });
 
 function submit() {
   form.post('/login', {
-    onFinish: () => form.reset('password'),
+    onFinish: () => {
+      if (!form.errors.two_factor_code) {
+        form.reset('password');
+      }
+    },
   });
 }
 </script>
