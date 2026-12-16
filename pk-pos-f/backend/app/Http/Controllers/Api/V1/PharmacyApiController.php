@@ -27,9 +27,9 @@ class PharmacyApiController extends Controller
             ->where('is_active', true)
             ->where(function ($q) use ($query) {
                 if ($query) {
-                    $q->where('name', 'ilike', "%{$query}%")
-                        ->orWhere('generic_name', 'ilike', "%{$query}%")
-                        ->orWhere('drap_registration_number', 'ilike', "%{$query}%")
+                    $q->whereLike('name', "%{$query}%")
+                        ->orWhereLike('generic_name', "%{$query}%")
+                        ->orWhereLike('drap_registration_number', "%{$query}%")
                         ->orWhere('barcode', $query);
                 }
             })

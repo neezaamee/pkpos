@@ -109,7 +109,7 @@ class SuperAdminReleaseController extends Controller
         $validated = $request->validate([
             'version' => ['required', 'string', 'max:30'],
             'release_channel' => ['required', 'string', 'in:stable,beta,nightly'],
-            'target_platform' => ['required', 'string', 'in:desktop_windows,desktop_linux,desktop_macos,cloud_backend'],
+            'target_platform' => ['required', 'string', 'in:desktop_windows,desktop_linux,desktop_macos,android,cloud_backend'],
             'tauri_target' => ['nullable', 'string', 'max:50'],
             'title' => ['required', 'string', 'max:200'],
             'summary' => ['nullable', 'string', 'max:1000'],
@@ -174,7 +174,7 @@ class SuperAdminReleaseController extends Controller
         $validated = $request->validate([
             'version' => ['required', 'string', 'max:30'],
             'release_channel' => ['required', 'string', 'in:stable,beta,nightly'],
-            'target_platform' => ['required', 'string', 'in:desktop_windows,desktop_linux,desktop_macos,cloud_backend'],
+            'target_platform' => ['required', 'string', 'in:desktop_windows,desktop_linux,desktop_macos,android,cloud_backend'],
             'tauri_target' => ['nullable', 'string', 'max:50'],
             'title' => ['required', 'string', 'max:200'],
             'summary' => ['nullable', 'string', 'max:1000'],

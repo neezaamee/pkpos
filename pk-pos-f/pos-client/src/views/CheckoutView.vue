@@ -3530,6 +3530,14 @@ onUnmounted(() => {
           <div style="font-size: 8px;">FBR Digital Fiscal Invoice</div>
         </div>
 
+        <div v-else-if="completedResult?.result.status === 'Offline'" style="text-align: center; margin-top: 6px; border: 1px dashed #000; padding: 4px;">
+          <div style="font-size: 10px; font-weight: 900;">PROVISIONAL RECEIPT</div>
+          <div style="font-size: 9px; font-weight: 700;">Ref: {{ completedResult.result.data.provisional_ref }}</div>
+          <div style="font-size: 8px; margin-top: 2px;">
+            This receipt was generated in offline mode. The invoice number is provisional. It will be submitted to FBR within 24 hours. The QR code cannot be verified temporarily.
+          </div>
+        </div>
+
         <div style="text-align: center; margin-top: 6px; font-size: 9px; border-top: 1px dashed #000; padding-top: 4px;">
           <div v-if="receiptTemplateData?.template.footer_policy" style="font-style: italic; margin-bottom: 2px;">
             {{ receiptTemplateData.template.footer_policy }}

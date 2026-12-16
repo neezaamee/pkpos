@@ -37,6 +37,8 @@ pub struct LocalSale {
     pub total_minor: i64,
     pub fbr_status: String,
     pub fbr_usin: Option<String>,
+    #[serde(default)]
+    pub provisional_ref: Option<String>,
     pub created_at: String,
 }
 
@@ -60,7 +62,7 @@ pub struct LocalSaleItem {
     pub product_id: Option<String>,
     pub product_name: String,
     pub hs_code: String,
-    pub quantity: i64,
+    pub quantity: f64,
     pub unit_price_minor: i64,
     pub tax_rate_basis_points: i64,
     pub tax_minor: i64,
@@ -94,7 +96,8 @@ pub struct PosSettings {
     pub terminal_code: Option<String>,
     pub terminal_id: Option<String>,
     pub fbr_pos_id: String,
-    pub fbr_bearer_token: String,
+    #[serde(default)]
+    pub fbr_configured: bool,
     pub fbr_ntn: String,
     pub fbr_strn: String,
     pub seller_name: String,
@@ -114,7 +117,7 @@ impl Default for PosSettings {
             terminal_code: None,
             terminal_id: None,
             fbr_pos_id: "POS-001".to_string(),
-            fbr_bearer_token: "".to_string(),
+            fbr_configured: false,
             fbr_ntn: "1234567-8".to_string(),
             fbr_strn: "12-34-5678-001-99".to_string(),
             seller_name: "Pakistan POS Store".to_string(),
@@ -201,6 +204,9 @@ pub fn run_migrations(conn: &Connection) -> Result<(), DbError> {
         "#,
     )?;
 
+    // Idempotent column additions for existing databases
+    let _ = conn.execute("ALTER TABLE local_sales ADD COLUMN provisional_ref TEXT", []);
+
     Ok(())
 }
 
@@ -239,13 +245,14 @@ pub fn insert_outbox_item(
     payload: &str,
     status: &str,
 ) -> Result<(), DbError> {
+    let now_str = Utc::now().to_rfc3339();
     conn.execute(
         r#"
         INSERT INTO sync_outbox (
             id, operation_type, payload, status, attempt_count, created_at
-        ) VALUES (?1, ?2, ?3, ?4, 0, datetime('now'))
+        ) VALUES (?1, ?2, ?3, ?4, 0, ?5)
         "#,
-        params![id, operation_type, payload, status],
+        params![id, operation_type, payload, status, now_str],
     )?;
     Ok(())
 }
@@ -349,8 +356,8 @@ pub fn enqueue_sale_tx(conn: &mut Connection, sale_json: &str) -> Result<String,
                 .unwrap_or("00000000");
             let quantity = item
                 .get("quantity")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(1);
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0);
             let unit_price_minor = item
                 .get("unit_price_minor")
                 .or_else(|| item.get("price_minor"))
@@ -367,7 +374,7 @@ pub fn enqueue_sale_tx(conn: &mut Connection, sale_json: &str) -> Result<String,
             let line_total_minor = item
                 .get("total_minor")
                 .and_then(|v| v.as_i64())
-                .unwrap_or(quantity * unit_price_minor + tax_minor);
+                .unwrap_or((quantity * unit_price_minor as f64).round() as i64 + tax_minor);
 
             tx.execute(
                 r#"
@@ -478,7 +485,7 @@ pub fn get_local_sale_by_id(conn: &Connection, id: &str) -> Result<LocalSale, Db
     let mut stmt = conn.prepare(
         r#"
         SELECT id, sale_number, payment_method, subtotal_minor, tax_minor,
-               total_minor, fbr_status, fbr_usin, created_at
+               total_minor, fbr_status, fbr_usin, provisional_ref, created_at
         FROM local_sales
         WHERE id = ?1
         "#,
@@ -494,15 +501,26 @@ pub fn get_local_sale_by_id(conn: &Connection, id: &str) -> Result<LocalSale, Db
             total_minor: row.get(5)?,
             fbr_status: row.get(6)?,
             fbr_usin: row.get(7)?,
-            created_at: row.get(8)?,
+            provisional_ref: row.get(8)?,
+            created_at: row.get(9)?,
         })
     })?;
 
     Ok(sale)
 }
 
-pub fn update_sale_fbr_success(conn: &Connection, id: &str, usin: &str) -> Result<(), DbError> {
+pub fn update_sale_provisional_ref(conn: &Connection, id: &str, provisional_ref: &str) -> Result<(), DbError> {
     conn.execute(
+        "UPDATE local_sales SET provisional_ref = ?2 WHERE id = ?1",
+        params![id, provisional_ref],
+    )?;
+    Ok(())
+}
+
+pub fn update_sale_fbr_success(conn: &Connection, id: &str, usin: &str) -> Result<(), DbError> {
+    let tx = conn.unchecked_transaction()?;
+
+    tx.execute(
         r#"
         UPDATE local_sales
         SET fbr_usin = ?2, fbr_status = 'submitted'
@@ -512,7 +530,7 @@ pub fn update_sale_fbr_success(conn: &Connection, id: &str, usin: &str) -> Resul
     )?;
 
     // Update the outbox payload with the confirmed usin and submitted status
-    let payload_str: Option<String> = conn
+    let payload_str: Option<String> = tx
         .query_row(
             "SELECT payload FROM sync_outbox WHERE id = ?1",
             params![id],
@@ -527,24 +545,27 @@ pub fn update_sale_fbr_success(conn: &Connection, id: &str, usin: &str) -> Resul
                 map.insert("fbr_status".to_string(), serde_json::Value::String("submitted".to_string()));
             }
             if let Ok(new_payload) = serde_json::to_string(&json) {
-                let _ = conn.execute(
+                tx.execute(
                     "UPDATE sync_outbox SET payload = ?2 WHERE id = ?1",
                     params![id, new_payload],
-                );
+                )?;
             }
         }
     }
 
+    tx.commit()?;
     Ok(())
 }
 
 pub fn update_sale_fbr_status(conn: &Connection, id: &str, status: &str) -> Result<(), DbError> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+
+    tx.execute(
         "UPDATE local_sales SET fbr_status = ?2 WHERE id = ?1",
         params![id, status],
     )?;
 
-    let payload_str: Option<String> = conn
+    let payload_str: Option<String> = tx
         .query_row(
             "SELECT payload FROM sync_outbox WHERE id = ?1",
             params![id],
@@ -558,34 +579,52 @@ pub fn update_sale_fbr_status(conn: &Connection, id: &str, status: &str) -> Resu
                 map.insert("fbr_status".to_string(), serde_json::Value::String(status.to_string()));
             }
             if let Ok(new_payload) = serde_json::to_string(&json) {
-                let _ = conn.execute(
+                tx.execute(
                     "UPDATE sync_outbox SET payload = ?2 WHERE id = ?1",
                     params![id, new_payload],
-                );
+                )?;
             }
         }
     }
 
+    tx.commit()?;
     Ok(())
 }
 
 pub fn update_sale_fbr_rejected(conn: &Connection, id: &str, reason: &str) -> Result<(), DbError> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+
+    tx.execute(
         "UPDATE local_sales SET fbr_status = 'failed' WHERE id = ?1",
         params![id],
     )?;
 
-    conn.execute(
-        r#"
-        UPDATE sync_outbox
-        SET status = 'permanently_failed',
-            last_error = ?2,
-            completed_at = datetime('now')
-        WHERE id = ?1
-        "#,
-        params![id, reason],
-    )?;
+    // Keep sync_outbox status pending so the sale still syncs to central Laravel server
+    // with its fbr_status='failed' and fbr_error recorded in the payload.
+    let payload_str: Option<String> = tx
+        .query_row(
+            "SELECT payload FROM sync_outbox WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .ok();
 
+    if let Some(raw) = payload_str {
+        if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let serde_json::Value::Object(ref mut map) = json {
+                map.insert("fbr_status".to_string(), serde_json::Value::String("failed".to_string()));
+                map.insert("fbr_error".to_string(), serde_json::Value::String(reason.to_string()));
+            }
+            if let Ok(new_payload) = serde_json::to_string(&json) {
+                tx.execute(
+                    "UPDATE sync_outbox SET payload = ?2, last_error = ?3 WHERE id = ?1",
+                    params![id, new_payload, reason],
+                )?;
+            }
+        }
+    }
+
+    tx.commit()?;
     Ok(())
 }
 
@@ -846,7 +885,7 @@ pub fn get_all_settings(conn: &Connection) -> Result<PosSettings, DbError> {
         s.fbr_pos_id = val;
     }
     if let Some(val) = get_setting(conn, "fbr_bearer_token")? {
-        s.fbr_bearer_token = val;
+        s.fbr_configured = !val.trim().is_empty();
     }
     if let Some(val) = get_setting(conn, "fbr_ntn")? {
         s.fbr_ntn = val;
@@ -894,7 +933,6 @@ pub fn save_all_settings(conn: &Connection, s: &PosSettings) -> Result<(), DbErr
         set_setting(conn, "terminal_id", id)?;
     }
     set_setting(conn, "fbr_pos_id", &s.fbr_pos_id)?;
-    set_setting(conn, "fbr_bearer_token", &s.fbr_bearer_token)?;
     set_setting(conn, "fbr_ntn", &s.fbr_ntn)?;
     set_setting(conn, "fbr_strn", &s.fbr_strn)?;
     set_setting(conn, "seller_name", &s.seller_name)?;

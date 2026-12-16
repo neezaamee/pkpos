@@ -196,6 +196,10 @@ class KitchenOrderService
      */
     public function applyServiceCharge(Sale $sale, int $basisPoints = 500): Sale
     {
+        if ($sale->status === 'completed') {
+            throw new \DomainException('Cannot modify service charge on an already completed sale.');
+        }
+
         $subtotal = $sale->subtotal_minor;
         $charge = (int) round(($subtotal * $basisPoints) / 10000);
 

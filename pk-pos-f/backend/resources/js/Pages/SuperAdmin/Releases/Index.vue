@@ -89,6 +89,7 @@
           <select v-model="filterForm.target_platform" class="form-input">
             <option value="">All Platforms</option>
             <option value="desktop_windows">Desktop Windows (Tauri)</option>
+            <option value="android">Android (APK)</option>
             <option value="desktop_linux">Desktop Linux</option>
             <option value="desktop_macos">Desktop macOS</option>
             <option value="cloud_backend">Cloud Backend API</option>
@@ -286,6 +287,7 @@
                 <label class="form-label">Target Platform *</label>
                 <select v-model="form.target_platform" class="form-input" required>
                   <option value="desktop_windows">Desktop Windows (Tauri)</option>
+                  <option value="android">Android (APK)</option>
                   <option value="desktop_linux">Desktop Linux</option>
                   <option value="desktop_macos">Desktop macOS</option>
                   <option value="cloud_backend">Cloud Backend API</option>
@@ -337,11 +339,11 @@
             </div>
 
             <div class="form-group">
-              <label class="form-label">Upload Binary Installer (.exe / .msi)</label>
+              <label class="form-label">Upload Binary Installer (.exe / .msi / .apk)</label>
               <input
                 type="file"
                 class="form-input"
-                accept=".exe,.msi,.zip,.tar.gz"
+                accept=".exe,.msi,.apk,.zip,.tar.gz"
                 @change="handleFileUpload"
               />
               <span class="form-hint" style="font-size: 0.72rem; color: var(--text-muted); margin-top: 0.25rem; display: block;">
@@ -556,6 +558,7 @@ function openChangelogModal(item) {
 function formatPlatform(p) {
   const map = {
     desktop_windows: 'Desktop (Windows)',
+    android: 'Android (APK)',
     desktop_linux: 'Desktop (Linux)',
     desktop_macos: 'Desktop (macOS)',
     cloud_backend: 'Cloud Backend API',

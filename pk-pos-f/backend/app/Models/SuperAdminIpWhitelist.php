@@ -89,7 +89,7 @@ class SuperAdminIpWhitelist extends Model
 
             return false;
         } catch (\Throwable) {
-            return true;
+            return false;
         }
     }
 }

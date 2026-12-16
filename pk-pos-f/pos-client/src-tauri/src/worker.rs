@@ -65,8 +65,8 @@ pub fn handle_sync_result(
             db::mark_outbox_conflict(conn, record_id)?;
             Ok("retrying_conflict".to_string())
         }
-        Some(422) | Some(403) => {
-            let msg = error_msg.unwrap_or("Client error (422/403) - permanently failed");
+        Some(400) | Some(401) | Some(403) | Some(404) | Some(422) => {
+            let msg = error_msg.unwrap_or("Client error (4xx) - permanently failed");
             db::mark_outbox_permanently_failed(conn, record_id, msg, None)?;
             Ok("permanently_failed".to_string())
         }
@@ -193,6 +193,11 @@ pub async fn sync_ready_outbox_records(
                 );
                 match res {
                     Ok(ref s) if s == "completed" => synced_count += 1,
+                    Ok(ref s) if s == "rejected" || s == "permanently_failed" => {
+                        if let Some(t) = text {
+                            last_err = t;
+                        }
+                    }
                     _ => {
                         failed_count += 1;
                         if let Some(t) = text {

@@ -39,29 +39,7 @@ class SyncController extends Controller
         $user = $request->user();
         $tenantId = $user->tenant_id;
 
-        // Automatically refresh POS terminal heartbeat on sales sync
-        if ($bearer = $request->bearerToken()) {
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($bearer);
-            if ($token && str_starts_with($token->name, 'pos-terminal:')) {
-                $code = substr($token->name, strlen('pos-terminal:'));
-                \App\Models\PosTerminal::withoutGlobalScopes()
-                    ->where('terminal_code', $code)
-                    ->update([
-                        'last_heartbeat_at' => now(),
-                        'last_sync_at' => now(),
-                        'ip_address' => $request->ip(),
-                    ]);
-            }
-        }
-        if ($termCode = $request->header('X-Terminal-Code')) {
-            \App\Models\PosTerminal::withoutGlobalScopes()
-                ->where('terminal_code', $termCode)
-                ->update([
-                    'last_heartbeat_at' => now(),
-                    'last_sync_at' => now(),
-                    'ip_address' => $request->ip(),
-                ]);
-        }
+        $this->refreshTerminalHeartbeat($request, $tenantId);
 
         // Normalize sales array from root array or keyed object
         $sales = $this->extractArrayPayload($request, 'sales');
@@ -173,9 +151,11 @@ class SyncController extends Controller
                             'expiry_date' => $item['expiry_date'] ?? null,
                         ]);
 
-                        // Deduct batch stock if batch_id was provided
+                        // Deduct batch stock if batch_id was provided (scoped to tenant)
                         if (! empty($item['batch_id'])) {
-                            $batch = \App\Models\ProductBatch::withoutGlobalScopes()->find($item['batch_id']);
+                            $batch = \App\Models\ProductBatch::withoutGlobalScopes()
+                                ->where('tenant_id', $tenantId)
+                                ->find($item['batch_id']);
                             if ($batch) {
                                 app(\App\Services\Pharmacy\BatchService::class)->deductBatchStock($batch, abs($item['quantity']));
                             }
@@ -283,29 +263,7 @@ class SyncController extends Controller
         $user = $request->user();
         $tenantId = $user->tenant_id;
 
-        // Automatically refresh POS terminal heartbeat on sales sync
-        if ($bearer = $request->bearerToken()) {
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($bearer);
-            if ($token && str_starts_with($token->name, 'pos-terminal:')) {
-                $code = substr($token->name, strlen('pos-terminal:'));
-                \App\Models\PosTerminal::withoutGlobalScopes()
-                    ->where('terminal_code', $code)
-                    ->update([
-                        'last_heartbeat_at' => now(),
-                        'last_sync_at' => now(),
-                        'ip_address' => $request->ip(),
-                    ]);
-            }
-        }
-        if ($termCode = $request->header('X-Terminal-Code')) {
-            \App\Models\PosTerminal::withoutGlobalScopes()
-                ->where('terminal_code', $termCode)
-                ->update([
-                    'last_heartbeat_at' => now(),
-                    'last_sync_at' => now(),
-                    'ip_address' => $request->ip(),
-                ]);
-        }
+        $this->refreshTerminalHeartbeat($request, $tenantId);
 
         $items = $this->extractArrayPayload($request, 'sales');
 
@@ -352,29 +310,7 @@ class SyncController extends Controller
         $user = $request->user();
         $tenantId = $user->tenant_id;
 
-        // Automatically refresh POS terminal heartbeat on sales sync
-        if ($bearer = $request->bearerToken()) {
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($bearer);
-            if ($token && str_starts_with($token->name, 'pos-terminal:')) {
-                $code = substr($token->name, strlen('pos-terminal:'));
-                \App\Models\PosTerminal::withoutGlobalScopes()
-                    ->where('terminal_code', $code)
-                    ->update([
-                        'last_heartbeat_at' => now(),
-                        'last_sync_at' => now(),
-                        'ip_address' => $request->ip(),
-                    ]);
-            }
-        }
-        if ($termCode = $request->header('X-Terminal-Code')) {
-            \App\Models\PosTerminal::withoutGlobalScopes()
-                ->where('terminal_code', $termCode)
-                ->update([
-                    'last_heartbeat_at' => now(),
-                    'last_sync_at' => now(),
-                    'ip_address' => $request->ip(),
-                ]);
-        }
+        $this->refreshTerminalHeartbeat($request, $tenantId);
 
         $movements = $this->extractArrayPayload($request, 'movements');
         if (empty($movements)) {
@@ -401,18 +337,37 @@ class SyncController extends Controller
                 ->exists();
 
             if (! $existing) {
-                StockMovement::create([
-                    'id' => $movementId,
-                    'tenant_id' => $tenantId,
-                    'product_id' => $movement['product_id'] ?? null,
-                    'location_id' => $movement['location_id'] ?? null,
-                    'movement_type' => $movement['movement_type'] ?? 'adjustment',
-                    'quantity_delta' => $movement['quantity_delta'] ?? $movement['quantity'] ?? 0,
-                    'reference_type' => $movement['reference_type'] ?? null,
-                    'reference_id' => $movement['reference_id'] ?? null,
-                    'note' => $movement['note'] ?? $movement['reference'] ?? null,
-                    'created_by' => $user->id,
-                ]);
+                $productId = $movement['product_id'] ?? null;
+                $locationId = $movement['location_id'] ?? null;
+                $delta = $movement['quantity_delta'] ?? $movement['quantity'] ?? 0;
+
+                if ($productId && $locationId && $user->tenant) {
+                    $this->stockService->recordMovement(
+                        $user->tenant,
+                        $productId,
+                        $locationId,
+                        $movement['movement_type'] ?? 'adjustment',
+                        $delta,
+                        $movement['reference_type'] ?? null,
+                        $movement['reference_id'] ?? null,
+                        $movement['note'] ?? $movement['reference'] ?? null,
+                        $user->id,
+                        $movementId
+                    );
+                } else {
+                    StockMovement::create([
+                        'id' => $movementId,
+                        'tenant_id' => $tenantId,
+                        'product_id' => $productId,
+                        'location_id' => $locationId,
+                        'movement_type' => $movement['movement_type'] ?? 'adjustment',
+                        'quantity_delta' => $delta,
+                        'reference_type' => $movement['reference_type'] ?? null,
+                        'reference_id' => $movement['reference_id'] ?? null,
+                        'note' => $movement['note'] ?? $movement['reference'] ?? null,
+                        'created_by' => $user->id,
+                    ]);
+                }
 
                 $syncedCount++;
             }
@@ -422,6 +377,36 @@ class SyncController extends Controller
             'status' => 'ok',
             'synced' => $syncedCount,
         ], 200);
+    }
+
+    /**
+     * Refresh POS terminal heartbeat scoped strictly to the authenticated tenant.
+     */
+    private function refreshTerminalHeartbeat(Request $request, ?string $tenantId): void
+    {
+        if (! $tenantId) {
+            return;
+        }
+
+        $token = $request->user()?->currentAccessToken();
+        $code = null;
+
+        if ($token && str_starts_with($token->name, 'pos-terminal:')) {
+            $code = substr($token->name, strlen('pos-terminal:'));
+        } elseif ($termCode = $request->header('X-Terminal-Code')) {
+            $code = $termCode;
+        }
+
+        if ($code) {
+            \App\Models\PosTerminal::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('terminal_code', $code)
+                ->update([
+                    'last_heartbeat_at' => now(),
+                    'last_sync_at' => now(),
+                    'ip_address' => $request->ip(),
+                ]);
+        }
     }
 
     /**

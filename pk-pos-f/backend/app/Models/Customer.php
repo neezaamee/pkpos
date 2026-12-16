@@ -103,23 +103,29 @@ class Customer extends Model
         ?string $notes = null
     ): CustomerTransaction {
         return DB::transaction(function () use ($amountMinor, $paymentMethod, $user, $notes) {
-            $this->current_balance_minor -= $amountMinor;
-            $this->save();
+            $locked = static::withoutGlobalScopes()
+                ->where('id', $this->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $locked->current_balance_minor -= $amountMinor;
+            $locked->save();
+            $this->current_balance_minor = $locked->current_balance_minor;
 
             $date = now()->format('Ymd');
             $countToday = CustomerTransaction::withoutGlobalScopes()
-                ->where('tenant_id', $this->tenant_id)
+                ->where('tenant_id', $locked->tenant_id)
                 ->where('type', 'credit_payment')
                 ->whereDate('created_at', today())
                 ->count() + 1;
             $receiptNumber = sprintf('REC-%s-%04d', $date, $countToday);
 
-            $transaction = $this->transactions()->create([
-                'tenant_id' => $this->tenant_id,
+            $transaction = $locked->transactions()->create([
+                'tenant_id' => $locked->tenant_id,
                 'recorded_by_user_id' => $user?->id,
                 'type' => 'credit_payment',
                 'amount_minor' => $amountMinor,
-                'running_balance_minor' => $this->current_balance_minor,
+                'running_balance_minor' => $locked->current_balance_minor,
                 'payment_method' => $paymentMethod,
                 'receipt_number' => $receiptNumber,
                 'notes' => $notes ?? 'Customer debt repayment',
@@ -127,7 +133,7 @@ class Customer extends Model
 
             // Auto-post to General Ledger
             try {
-                app(\App\Services\AccountingService::class)->postCustomerPayment($this, $amountMinor, $paymentMethod, $receiptNumber, $user);
+                app(\App\Services\AccountingService::class)->postCustomerPayment($locked, $amountMinor, $paymentMethod, $receiptNumber, $user);
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning("Accounting auto-post skipped for customer payment: " . $e->getMessage());
             }
@@ -146,16 +152,22 @@ class Customer extends Model
         ?User $user = null
     ): CustomerTransaction {
         return DB::transaction(function () use ($saleReturn, $amountMinor, $user) {
-            $this->current_balance_minor -= $amountMinor;
-            $this->save();
+            $locked = static::withoutGlobalScopes()
+                ->where('id', $this->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            return $this->transactions()->create([
-                'tenant_id' => $this->tenant_id,
+            $locked->current_balance_minor -= $amountMinor;
+            $locked->save();
+            $this->current_balance_minor = $locked->current_balance_minor;
+
+            return $locked->transactions()->create([
+                'tenant_id' => $locked->tenant_id,
                 'sale_id' => $saleReturn->sale_id,
                 'recorded_by_user_id' => $user?->id,
                 'type' => 'credit_return',
                 'amount_minor' => $amountMinor,
-                'running_balance_minor' => $this->current_balance_minor,
+                'running_balance_minor' => $locked->current_balance_minor,
                 'payment_method' => 'credit_note',
                 'receipt_number' => $saleReturn->return_number,
                 'notes' => "Credit Note for Return #{$saleReturn->return_number}",

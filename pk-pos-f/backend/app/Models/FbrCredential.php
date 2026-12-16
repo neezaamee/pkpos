@@ -35,6 +35,15 @@ class FbrCredential extends Model
     ];
 
     /**
+     * Never expose encrypted FBR bearer tokens in serialized responses.
+     *
+     * @var array<int, string>
+     */
+    protected $hidden = [
+        'bearer_token',
+    ];
+
+    /**
      * Get the attributes that should be cast.
      *
      * @return array<string, string>

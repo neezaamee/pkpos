@@ -42,7 +42,7 @@ class PurchaseOrderWebController extends Controller
             $query->where(function ($sub) use ($term) {
                 $sub->where('po_number', 'like', "%{$term}%")
                     ->orWhereHas('supplier', function ($sq) use ($term) {
-                        $sq->where('name', 'ilike', "%{$term}%");
+                        $sq->whereLike('name', "%{$term}%");
                     });
             });
         }
@@ -116,12 +116,12 @@ class PurchaseOrderWebController extends Controller
         $tenantId = $request->user()->tenant_id;
 
         $validated = $request->validate([
-            'supplier_id' => ['required', 'uuid', 'exists:suppliers,id'],
-            'location_id' => ['required', 'uuid', 'exists:locations,id'],
+            'supplier_id' => ['required', 'uuid', \Illuminate\Validation\Rule::exists('suppliers', 'id')->where('tenant_id', $tenantId)],
+            'location_id' => ['required', 'uuid', \Illuminate\Validation\Rule::exists('locations', 'id')->where('tenant_id', $tenantId)],
             'expected_delivery_date' => ['nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:500'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'uuid', 'exists:products,id'],
+            'items.*.product_id' => ['required', 'uuid', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'items.*.unit_code' => ['required', 'string', 'max:20'],
             'items.*.unit_conversion_factor' => ['required', 'numeric', 'min:0.001'],
             'items.*.ordered_quantity' => ['required', 'numeric', 'min:0.001'],

@@ -29,40 +29,6 @@ Route::prefix('v1')->group(function () {
     Route::get('/broadcasts/active', [BroadcastApiController::class, 'active']);
     Route::post('/register', [AuthController::class, 'register']);
     Route::post('/login', [AuthController::class, 'login']);
-    Route::get('/tenant/config', function (Request $request) {
-        $tenant = null;
-        if ($bearer = $request->bearerToken()) {
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($bearer);
-            $tenant = $token?->tokenable?->tenant;
-        }
-        $tenant = $tenant ?? \App\Models\Tenant::first();
-        if (! $tenant) {
-            return response()->json(['error' => 'No tenant configured'], 404);
-        }
-        $cred = $tenant->fbrCredential;
-
-        $registerToken = null;
-        $user = $tenant->users()->where('role', 'owner')->first() ?? $tenant->users()->first();
-        if ($user) {
-            $existing = $user->tokens()->where('name', 'pos-register')->latest()->first();
-            if (! $existing || ! $bearer) {
-                $newPat = $user->createToken('pos-register');
-                $registerToken = $newPat->plainTextToken;
-            }
-        }
-
-        return response()->json([
-            'pos_id' => $cred?->pos_id ?? $tenant->fbr_pos_id ?? 'POS-001',
-            'bearer_token' => $cred?->bearer_token ?? '',
-            'ntn' => $cred?->ntn ?? $tenant->ntn ?? '1234567-8',
-            'strn' => $cred?->strn ?? $tenant->strn ?? '12-34-5678-001-99',
-            'name' => $tenant->name,
-            'province' => $tenant->province,
-            'register_token' => $registerToken,
-        ]);
-    });
-
-    Route::get('/catalog/sync', [ProductController::class, 'sync']);
     Route::get('/master-data/hs-codes', [SuperAdminMasterDataController::class, 'searchHsCodesApi']);
 
     // POS Desktop Client Pairing & Heartbeat
@@ -79,6 +45,24 @@ Route::prefix('v1')->group(function () {
         Route::get('/user', function (Request $request) {
             return $request->user();
         });
+
+        Route::get('/tenant/config', function (Request $request) {
+            $tenant = $request->user()?->tenant;
+            if (! $tenant) {
+                return response()->json(['error' => 'No tenant configured'], 404);
+            }
+            $cred = $tenant->fbrCredential;
+
+            return response()->json([
+                'pos_id' => $cred?->pos_id ?? $tenant->fbr_pos_id ?? 'POS-001',
+                'ntn' => $cred?->ntn ?? $tenant->ntn ?? '1234567-8',
+                'strn' => $cred?->strn ?? $tenant->strn ?? '12-34-5678-001-99',
+                'name' => $tenant->name,
+                'province' => $tenant->province,
+            ]);
+        });
+
+        Route::get('/catalog/sync', [ProductController::class, 'sync']);
 
         Route::get('/locations', function () {
             return Location::all();
@@ -108,8 +92,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/support/tickets', [SupportApiController::class, 'listTickets']);
 
         // POS Cashier PIN Auth & Supervisor Overrides
-        Route::post('/pos/auth/pin', [ShiftApiController::class, 'authenticatePin']);
-        Route::post('/pos/auth/supervisor-override', [ShiftApiController::class, 'supervisorOverride']);
+        Route::post('/pos/auth/pin', [ShiftApiController::class, 'authenticatePin'])->middleware('throttle:10,1');
+        Route::post('/pos/auth/supervisor-override', [ShiftApiController::class, 'supervisorOverride'])->middleware('throttle:10,1');
 
         // Customer CRM & Khata (Udhaar) Ledger
         Route::get('/customers', [CustomerApiController::class, 'index']);

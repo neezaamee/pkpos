@@ -173,10 +173,15 @@ impl ReceiptPrinter {
                         let rate_pct = it.tax_rate_basis_points as f64 / 100.0;
                         b.extend_from_slice(format!("{}\n", it.product_name).as_bytes());
                         b.extend_from_slice(format!("PCT: {}\n", it.hs_code).as_bytes());
+                        let qty_str = if it.quantity.fract() == 0.0 {
+                            format!("{:.0}", it.quantity)
+                        } else {
+                            format!("{:.3}", it.quantity)
+                        };
                         b.extend_from_slice(
                             format!(
                                 "{}x Rs.{:.2} ({:.1}%) Rs.{:.2} Rs.{:.2}\n",
-                                it.quantity, unit_price, rate_pct, line_tax, line_total
+                                qty_str, unit_price, rate_pct, line_tax, line_total
                             )
                             .as_bytes(),
                         );
@@ -223,10 +228,15 @@ impl ReceiptPrinter {
                         let rate_pct = it.tax_rate_basis_points as f64 / 100.0;
                         b.extend_from_slice(format!("{}\n", it.product_name).as_bytes());
                         b.extend_from_slice(format!("PCT: {}\n", it.hs_code).as_bytes());
+                        let qty_str = if it.quantity.fract() == 0.0 {
+                            format!("{:.0}", it.quantity)
+                        } else {
+                            format!("{:.3}", it.quantity)
+                        };
                         b.extend_from_slice(
                             format!(
                                 "{}x Rs.{:.2} ({:.1}%) Rs.{:.2} Rs.{:.2}\n",
-                                it.quantity, unit_price, rate_pct, line_tax, line_total
+                                qty_str, unit_price, rate_pct, line_tax, line_total
                             )
                             .as_bytes(),
                         );
@@ -332,6 +342,7 @@ mod tests {
             total_minor: 177000,
             fbr_status: "submitted".to_string(),
             fbr_usin: Some("USIN-PAK-998877".to_string()),
+            provisional_ref: None,
             created_at: "2026-10-22T10:00:00Z".to_string(),
         }
     }

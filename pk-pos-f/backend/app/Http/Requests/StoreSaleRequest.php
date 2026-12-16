@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreSaleRequest extends FormRequest
 {
@@ -21,10 +22,13 @@ class StoreSaleRequest extends FormRequest
      */
     public function rules(): array
     {
+        $tenantId = $this->user()?->tenant_id;
+        $tenantExists = fn (string $table) => Rule::exists($table, 'id')->where('tenant_id', $tenantId);
+
         return [
             'id' => ['required', 'uuid'],
-            'customer_id' => ['nullable', 'uuid', 'exists:customers,id'],
-            'location_id' => ['required', 'uuid', 'exists:locations,id'],
+            'customer_id' => ['nullable', 'uuid', $tenantExists('customers')],
+            'location_id' => ['required', 'uuid', $tenantExists('locations')],
             'sale_number' => ['required', 'string', 'max:50'],
             'payment_method' => ['required', 'string', 'in:cash,card,raast,wallet,credit,cheque,split'],
             'currency' => ['nullable', 'string', 'size:3'],
@@ -62,25 +66,25 @@ class StoreSaleRequest extends FormRequest
             'items.*.line_total_minor' => ['required', 'integer', 'min:0'],
             'items.*.discount_type' => ['nullable', 'string', 'in:none,percentage,fixed'],
             'items.*.discount_amount_minor' => ['nullable', 'integer', 'min:0'],
-            'items.*.batch_id' => ['nullable', 'uuid', 'exists:product_batches,id'],
+            'items.*.batch_id' => ['nullable', 'uuid', $tenantExists('product_batches')],
             'items.*.batch_number' => ['nullable', 'string', 'max:50'],
             'items.*.expiry_date' => ['nullable', 'date'],
             'items.*.selected_modifiers' => ['nullable', 'array'],
             'items.*.cooking_notes' => ['nullable', 'string', 'max:255'],
-            'items.*.kitchen_station_id' => ['nullable', 'uuid', 'exists:kitchen_stations,id'],
+            'items.*.kitchen_station_id' => ['nullable', 'uuid', $tenantExists('kitchen_stations')],
             'order_type' => ['nullable', 'string', 'in:dine_in,takeaway,delivery'],
-            'restaurant_table_id' => ['nullable', 'uuid', 'exists:restaurant_tables,id'],
+            'restaurant_table_id' => ['nullable', 'uuid', $tenantExists('restaurant_tables')],
             'table_number' => ['nullable', 'string', 'max:50'],
-            'server_user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'server_user_id' => ['nullable', 'uuid', $tenantExists('users')],
             'server_name' => ['nullable', 'string', 'max:100'],
             'covers' => ['nullable', 'integer', 'min:1'],
             'service_charge_basis_points' => ['nullable', 'integer', 'min:0'],
             'fire_kot' => ['nullable', 'boolean'],
-            'contractor_project_id' => ['nullable', 'uuid', 'exists:contractor_projects,id'],
+            'contractor_project_id' => ['nullable', 'uuid', $tenantExists('contractor_projects')],
             'project_site_name' => ['nullable', 'string', 'max:150'],
             'create_delivery_challan' => ['nullable', 'boolean'],
             'delivery_challan' => ['nullable', 'array'],
-            'items.*.contractor_project_id' => ['nullable', 'uuid', 'exists:contractor_projects,id'],
+            'items.*.contractor_project_id' => ['nullable', 'uuid', $tenantExists('contractor_projects')],
             'items.*.dimensional_quantity' => ['nullable', 'numeric'],
             'items.*.dimensional_unit' => ['nullable', 'string', 'max:30'],
             'items.*.weight_kg' => ['nullable', 'numeric'],

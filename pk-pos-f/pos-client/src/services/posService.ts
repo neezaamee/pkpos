@@ -191,7 +191,7 @@ export async function syncCatalog(): Promise<CatalogSyncSummary> {
         settings.fbr_ntn = data.tenant.ntn || settings.fbr_ntn;
         settings.fbr_strn = data.tenant.strn || settings.fbr_strn;
         settings.fbr_pos_id = data.tenant.fbr_pos_id || settings.fbr_pos_id;
-        settings.fbr_bearer_token = data.tenant.fbr_bearer_token || settings.fbr_bearer_token;
+        settings.fbr_configured = Boolean(data.tenant.fbr_bearer_token) || settings.fbr_configured;
         if (data.tenant.address) settings.seller_address = data.tenant.address;
         if (data.tenant.province) settings.seller_province = data.tenant.province;
         await saveSettings(settings);
@@ -405,6 +405,43 @@ export async function reprintReceipt(saleId: string): Promise<void> {
   }
 }
 
+export async function getPrimaryLocationId(): Promise<string> {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    const cached = window.localStorage.getItem('pk_pos_location_id');
+    if (cached) return cached;
+  }
+
+  const s = await getSettings();
+  if (!s.api_token) {
+    throw new Error('Authentication required to resolve store location.');
+  }
+  const cleanUrl = s.api_base_url.replace(/\/$/, '');
+  const res = await fetch(`${cleanUrl}/locations`, {
+    headers: { Authorization: `Bearer ${s.api_token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch store locations (HTTP ${res.status}).`);
+  }
+  const locs = await res.json();
+  if (Array.isArray(locs) && locs.length > 0 && locs[0].id) {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem('pk_pos_location_id', locs[0].id);
+    }
+    return locs[0].id;
+  }
+  throw new Error('No store location configured. Please sync with the backend first.');
+}
+
+export async function clearCachedProducts(): Promise<void> {
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('clear_cached_products');
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.setItem('pk_pos_cached_products', JSON.stringify([]));
+  }
+}
+
 export async function clearLocalSales(): Promise<void> {
   if (isTauri()) {
     try {
@@ -445,7 +482,7 @@ export async function getSettings(): Promise<PosSettings> {
     terminal_code: local.terminal_code || '',
     terminal_id: local.terminal_id || '',
     fbr_pos_id: local.fbr_pos_id || 'POS-001',
-    fbr_bearer_token: local.fbr_bearer_token || '',
+    fbr_configured: Boolean(local.fbr_configured),
     fbr_ntn: local.fbr_ntn || '1234567-8',
     fbr_strn: local.fbr_strn || '12-34-5678-001-99',
     seller_name: local.seller_name || 'Apex Retailers Pakistan',
@@ -467,7 +504,6 @@ export async function getSettings(): Promise<PosSettings> {
     if (res.ok) {
       const data = await res.json();
       result.fbr_pos_id = data.pos_id || result.fbr_pos_id;
-      result.fbr_bearer_token = data.bearer_token || result.fbr_bearer_token;
       result.fbr_ntn = data.ntn || result.fbr_ntn;
       result.fbr_strn = data.strn || result.fbr_strn;
       if (data.register_token && !result.api_token) {
@@ -656,7 +692,8 @@ export async function checkTerminalVersion(currentVersion = APP_VERSION): Promis
   try {
     const settings = await getSettings();
     const baseUrl = (settings.api_base_url || 'https://01pos.01output.com/api/v1').replace(/\/$/, '');
-    const res = await fetch(`${baseUrl}/version/check?current_version=${encodeURIComponent(currentVersion)}`, {
+    const targetPlatform = isAndroidDevice() ? 'android' : 'desktop_windows';
+    const res = await fetch(`${baseUrl}/version/check?current_version=${encodeURIComponent(currentVersion)}&target_platform=${targetPlatform}`, {
       headers: { Accept: 'application/json' },
     });
     if (res.ok) {

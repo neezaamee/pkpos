@@ -82,7 +82,7 @@ test('super admin can seed grocery fmcg catalog into tenant store', function () 
         ->first();
 
     expect($stock)->not->toBeNull();
-    expect($stock->quantity_on_hand)->toBe(50);
+    expect((float) $stock->quantity_on_hand)->toBe(50.0);
 
     // Verify audit log
     $audit = AuditLog::where('event', 'catalog_seeded_to_tenant')

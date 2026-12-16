@@ -25,13 +25,13 @@ class PrescriptionWebController extends Controller
 
         if ($search) {
             $query->where(function ($q) use ($search) {
-                $q->where('patient_name', 'ilike', "%{$search}%")
-                    ->orWhere('patient_phone', 'ilike', "%{$search}%")
-                    ->orWhere('patient_cnic', 'ilike', "%{$search}%")
-                    ->orWhere('doctor_name', 'ilike', "%{$search}%")
-                    ->orWhere('doctor_pmdc_number', 'ilike', "%{$search}%")
+                $q->whereLike('patient_name', "%{$search}%")
+                    ->orWhereLike('patient_phone', "%{$search}%")
+                    ->orWhereLike('patient_cnic', "%{$search}%")
+                    ->orWhereLike('doctor_name', "%{$search}%")
+                    ->orWhereLike('doctor_pmdc_number', "%{$search}%")
                     ->orWhereHas('sale', function ($sq) use ($search) {
-                        $sq->where('sale_number', 'ilike', "%{$search}%");
+                        $sq->whereLike('sale_number', "%{$search}%");
                     });
             });
         }

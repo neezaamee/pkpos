@@ -33,14 +33,14 @@ class NarcoticWebController extends Controller
 
         if ($search) {
             $query->where(function ($q) use ($search) {
-                $q->where('patient_name', 'ilike', "%{$search}%")
-                    ->orWhere('patient_cnic', 'ilike', "%{$search}%")
-                    ->orWhere('doctor_name', 'ilike', "%{$search}%")
-                    ->orWhere('doctor_pmdc_number', 'ilike', "%{$search}%")
-                    ->orWhere('batch_number', 'ilike', "%{$search}%")
+                $q->whereLike('patient_name', "%{$search}%")
+                    ->orWhereLike('patient_cnic', "%{$search}%")
+                    ->orWhereLike('doctor_name', "%{$search}%")
+                    ->orWhereLike('doctor_pmdc_number', "%{$search}%")
+                    ->orWhereLike('batch_number', "%{$search}%")
                     ->orWhereHas('product', function ($pq) use ($search) {
-                        $pq->where('name', 'ilike', "%{$search}%")
-                            ->orWhere('generic_name', 'ilike', "%{$search}%");
+                        $pq->whereLike('name', "%{$search}%")
+                            ->orWhereLike('generic_name', "%{$search}%");
                     });
             });
         }

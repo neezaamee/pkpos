@@ -99,7 +99,12 @@ class ReleaseApiController extends Controller
         $clientVersion = $request->input('current_version') ?? $request->header('X-Client-Version') ?? '0.1.0';
         $cleanCurrent = ltrim($clientVersion, 'vV');
 
-        $latest = Release::where('target_platform', 'desktop_windows')
+        $platform = $request->input('target_platform', 'desktop_windows');
+        if (! in_array($platform, ['desktop_windows', 'android', 'desktop_linux', 'desktop_macos'], true)) {
+            $platform = 'desktop_windows';
+        }
+
+        $latest = Release::where('target_platform', $platform)
             ->where('is_published', true)
             ->latest('published_at')
             ->first();
@@ -146,6 +151,29 @@ class ReleaseApiController extends Controller
             }
 
             return redirect()->route('dashboard')->with('error', 'No desktop POS client installer is currently published. Contact your administrator.');
+        }
+
+        return redirect()->away($latest->download_url);
+    }
+
+    /**
+     * Redirect to the latest published Android POS client APK.
+     */
+    public function downloadLatestAndroid(Request $request)
+    {
+        $latest = Release::where('target_platform', 'android')
+            ->where('is_published', true)
+            ->latest('published_at')
+            ->first();
+
+        if (! $latest || ! $latest->download_url) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'message' => 'No published Android release is currently available.',
+                ], 404);
+            }
+
+            return redirect()->route('dashboard')->with('error', 'No Android POS client APK is currently published. Contact your administrator.');
         }
 
         return redirect()->away($latest->download_url);
