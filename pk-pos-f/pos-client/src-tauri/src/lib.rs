@@ -153,8 +153,8 @@ async fn process_sale(
         };
 
         if let Some((sale_with_items, seller)) = print_payload {
-            if let Ok(printer_guard) = state.printer.read() {
-                let printer_clone = printer_guard.clone();
+            let printer_opt = state.printer.read().ok().map(|g| g.clone());
+            if let Some(printer_clone) = printer_opt {
                 let _ = tokio::task::spawn_blocking(move || {
                     let _ = printer_clone.print_detailed_sale(
                         &sale_with_items.sale,
