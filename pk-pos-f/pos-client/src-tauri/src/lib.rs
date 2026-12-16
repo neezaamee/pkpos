@@ -43,11 +43,12 @@ fn build_printer_from_db(conn: &rusqlite::Connection) -> printer::ReceiptPrinter
     let s = db::get_all_settings(conn).unwrap_or_default();
     let connection = match s.printer_type.as_str() {
         "network" | "tcp" if !s.printer_ip.trim().is_empty() => printer::PrinterConnection::Network {
-            ip: s.printer_ip,
+            host: s.printer_ip,
             port: s.printer_port,
         },
         "usb" => printer::PrinterConnection::Usb {
-            device_path: s.printer_ip,
+            vendor_id: 0,
+            product_id: 0,
         },
         _ => printer::PrinterConnection::Mock,
     };

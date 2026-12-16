@@ -78,6 +78,7 @@ pub fn format_invoice_date(iso_str: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct ReceiptPrinter {
     pub connection: PrinterConnection,
 }
